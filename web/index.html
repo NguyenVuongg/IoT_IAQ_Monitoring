@@ -1,0 +1,567 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f2f7fb">
+<meta name="color-scheme" content="light dark">
+<title>IAQ-EDU Monitor</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;font-size:18px;line-height:1.45;color-scheme:light;--bg:#f2f7fb;--surface:#fff;--surface2:#eaf2f8;--ink:#17364f;--muted:#526c7f;--line:#c6d6e2;--accent:#075ca8;--accent-soft:#dceeff;--good:#08704e;--warn:#855000;--bad:#a52222;--shadow:0 4px 20px #183b5512;color:var(--ink);background:var(--bg)}
+html,body{width:100%;height:100%;height:100dvh;min-height:0;margin:0;overflow:hidden}*{box-sizing:border-box}body{overscroll-behavior:none}button{font:inherit;color:inherit}button:focus-visible,a:focus-visible{outline:3px solid #1675bf;outline-offset:2px}.app{width:min(100%,1440px);height:100%;margin:auto;padding:env(safe-area-inset-top) max(16px,env(safe-area-inset-right)) env(safe-area-inset-bottom) max(16px,env(safe-area-inset-left));display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.header{flex:none;min-height:76px;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:10px 4px;border-bottom:1px solid var(--line)}.brand{display:flex;align-items:center;gap:12px;min-width:0}.brand-copy{min-width:0}.logo{width:46px;height:46px;flex:none;border-radius:14px;background:#0b64a7;color:#fff;display:grid;place-items:center}.logo svg{width:28px;height:28px}.brand-title{font-size:20px;font-weight:800;line-height:1.15;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.room{font-size:16px;font-weight:700;color:var(--muted);max-width:min(35vw,440px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.25}.head-right{display:flex;align-items:center;gap:10px;min-width:0}.connection{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:700;white-space:nowrap}.clock{font-size:16px;font-variant-numeric:tabular-nums;white-space:nowrap}.dot{width:11px;height:11px;border-radius:50%;background:#b26700;flex:none}.connection.online .dot{background:#08704e}.connection.offline .dot{background:#a52222}.freshness{font-size:14px;color:var(--muted);white-space:nowrap}.theme{min-width:48px;min-height:48px;padding:8px;border:1px solid var(--line);border-radius:12px;background:var(--surface);display:grid;place-items:center}.theme svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabs{flex:none;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;padding:8px 0}.tab{min-width:0;min-height:54px;border:1px solid var(--line);border-radius:14px;background:var(--surface);font-size:18px;font-weight:650;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:10px;padding:8px}.tab svg{width:22px;height:22px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}.tab[aria-current="page"]{background:var(--accent-soft);border-color:var(--accent);color:var(--accent);font-weight:800}
+.alert{display:none;flex:none;align-items:center;gap:12px;padding:10px 14px;margin:0 0 8px;border:1px solid #e1bb72;border-radius:13px;background:#fff5df;color:#604000;min-height:54px}.alert.show{display:flex}.alert.good{background:#e9f7f0;border-color:#a8d7be;color:#07543b}.alert.error{background:#fff0ef;border-color:#e7b1ac;color:#791b18}.alert strong{font-size:16px}.alert span{font-size:16px;min-width:0;overflow-wrap:anywhere}
+.content{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:4px 2px 12px;scrollbar-gutter:stable}.view{display:none;min-height:100%;}.view.active{display:flex;flex-direction:column;gap:14px}.card{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:20px;box-shadow:var(--shadow)}
+.aqi-card{flex:none;position:relative;overflow:hidden;padding:12px 24px;min-height:176px;display:flex;align-items:center;justify-content:space-between;gap:20px}.aqi-card:before{content:"";position:absolute;inset:0 auto 0 0;width:6px;background:var(--accent)}.aqi-info{min-width:0}.eyebrow{font-size:18px;font-weight:750}.aqi-value{font-size:clamp(88px,14vw,140px);line-height:1;font-weight:850;letter-spacing:-.055em;font-variant-numeric:tabular-nums;color:var(--accent);overflow-wrap:anywhere}.quality{display:inline-flex;align-items:center;min-height:34px;border-radius:999px;padding:3px 14px;background:var(--accent-soft);color:var(--accent);font-size:16px;font-weight:800}.quality.good{background:#e3f5eb;color:#07543b}.quality.moderate{background:#fff0ce;color:#674000}.quality.poor{background:#ffe6dc;color:#752500}.quality.danger{background:#ffe2e2;color:#801717}.aqi-side{font-size:16px;color:var(--muted);text-align:right;max-width:32%;overflow-wrap:anywhere}
+.metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.metric{min-height:128px;padding:14px 18px;display:flex;flex-direction:column;justify-content:space-between;overflow:hidden}.metric-label{font-size:18px;font-weight:800;color:var(--muted)}.metric-bottom{display:flex;align-items:baseline;gap:8px;min-width:0;max-width:100%}.metric-number{font-size:clamp(40px,7vw,72px);font-weight:800;line-height:1.08;letter-spacing:-.04em;font-variant-numeric:tabular-nums;min-width:0;max-width:100%;overflow-wrap:anywhere}.unit{font-size:16px;font-weight:650;color:var(--muted);white-space:nowrap;flex:none}.metric-source{font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.section-title{margin:0;font-size:23px;line-height:1.25}.subtle{font-size:16px;color:var(--muted);margin:3px 0 0}.history-view{height:100%;min-height:0}.history-card{flex:1;min-height:330px;padding:14px;display:flex;flex-direction:column;gap:10px}.history-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px}.series-tabs{flex:none;display:flex;gap:8px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;padding:2px 1px 6px}.series-tabs::-webkit-scrollbar{display:none}.series-tabs button{min-height:48px;min-width:84px;padding:8px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface2);font-weight:750;white-space:nowrap}.series-tabs button[aria-pressed="true"]{background:var(--accent);color:#fff;border-color:var(--accent)}.chart-wrap{position:relative;flex:1;min-height:160px;width:100%;min-width:0}.chart{display:block;width:100%;height:100%;touch-action:pan-y;cursor:crosshair}.chart-message{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:20px;color:var(--muted);font-size:18px;pointer-events:none}.tooltip{position:absolute;display:none;pointer-events:none;z-index:2;max-width:calc(100% - 12px);padding:8px 12px;border-radius:10px;background:var(--ink);color:var(--surface);font-size:16px;font-weight:700;box-shadow:var(--shadow);white-space:normal}.chart-foot{flex:none;display:flex;justify-content:space-between;gap:12px;color:var(--muted);font-size:14px}
+.device-grid{display:grid;grid-template-columns:1fr;gap:12px}.info-card{padding:16px;min-width:0}.info-card h2{font-size:20px;margin:0 0 10px}.device-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:8px 12px;padding:10px 0;border-top:1px solid var(--line)}.device-row:first-of-type{border-top:0}.device-name{font-size:18px;font-weight:800}.device-state{display:inline-flex;align-items:center;gap:8px;font-size:16px;font-weight:750;white-space:nowrap}.device-state .dot{width:10px;height:10px}.device-age{grid-column:1/-1;font-size:14px;color:var(--muted)}.info-pair{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding:8px 0;border-top:1px solid var(--line);font-size:16px}.info-pair:first-of-type{border-top:0}.info-pair span:first-child{color:var(--muted)}.info-pair strong{min-width:0;text-align:right;overflow-wrap:anywhere}.footer{margin-top:auto;padding:12px 4px 2px;color:var(--muted);font-size:14px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}.footer b{color:var(--ink)}.screen-message{padding:12px;text-align:center;color:var(--muted);font-size:18px}
+@media(min-width:760px){.app{padding-left:max(24px,env(safe-area-inset-left));padding-right:max(24px,env(safe-area-inset-right))}.device-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{min-height:144px}.history-card{padding:18px}}
+@media(min-width:900px){.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.brand{flex:1}.room{flex:0 1 auto}.head-right{flex:none}
+@media(min-width:900px){#view-tong-quan{gap:10px}#view-tong-quan .aqi-card{min-height:0;padding:10px 20px}#view-tong-quan .aqi-value{font-size:clamp(72px,7vw,104px)}#view-tong-quan .quality{min-height:30px;padding:2px 12px}#view-tong-quan .metrics{gap:8px}#view-tong-quan .metric{min-height:104px;padding:9px 14px}#view-tong-quan .metric-number{font-size:clamp(40px,4.4vw,58px)}#view-tong-quan .metric-label{font-size:17px}#view-tong-quan .metric-source{font-size:14px;line-height:1.1}}
+@media(max-width:560px){.app{padding-left:max(10px,env(safe-area-inset-left));padding-right:max(10px,env(safe-area-inset-right))}.header{gap:8px;min-height:68px}.logo{width:40px;height:40px}.brand{gap:8px}.brand-title{font-size:18px}.room{font-size:14px;max-width:100%;display:block}.head-right{gap:6px}.connection{font-size:14px;gap:5px}.clock{font-size:14px}.connection #connectionText{max-width:82px;overflow:hidden;text-overflow:ellipsis}.head-right{flex-wrap:wrap;justify-content:flex-end;row-gap:0}.freshness{display:block;width:100%;text-align:right;line-height:1.2}.theme{min-width:48px;min-height:48px}.tab{gap:6px;font-size:16px;padding:5px 2px;white-space:nowrap}.tab svg{width:20px;height:20px}.aqi-card{padding:12px 16px;min-height:150px}.aqi-side{font-size:14px;max-width:30%}.metrics{gap:8px}.metric{padding:12px;min-height:116px}.unit{font-size:16px}.history-card{padding:10px;gap:8px}.history-head{align-items:flex-start}.section-title{font-size:20px}.series-tabs{gap:8px}.chart-foot{font-size:14px}}
+@media(max-width:560px){.header{display:grid;grid-template-columns:minmax(0,1fr);grid-template-areas:"brand" "controls";gap:6px;align-content:center;padding:8px 4px}.brand{grid-area:brand;width:100%;min-width:0}.brand-copy{flex:1;min-width:0}.brand-title{font-size:18px;max-width:100%}.head-right{grid-area:controls;display:grid;grid-template-columns:minmax(0,1fr) auto 48px;grid-template-areas:"status clock theme" "fresh fresh theme";align-items:center;justify-content:stretch;gap:2px 8px;width:100%;min-width:0}.connection{grid-area:status;min-width:0}.connection #connectionText{max-width:none;overflow:visible;text-overflow:clip}.clock{grid-area:clock}.freshness{grid-area:fresh;width:auto;text-align:left;line-height:1.2}.theme{grid-area:theme;grid-column:3;grid-row:1/3}}
+@media(max-height:480px){.header{min-height:58px;padding:4px}.logo{width:38px;height:38px}.tabs{padding:4px 0}.tab{min-height:48px}.alert{min-height:46px;padding:6px 12px}.content{padding-top:2px}.aqi-card{min-height:132px}.metric{min-height:102px}.view.active{gap:8px}.history-card{min-height:250px}}
+html.dark{color-scheme:dark;--bg:#101820;--surface:#192630;--surface2:#243642;--ink:#e8f1f6;--muted:#b1c4d0;--line:#3c5261;--accent:#70baff;--accent-soft:#213f57;--good:#84e0b8;--warn:#ffd273;--bad:#ff9e97;--shadow:0 4px 20px #0004}html.dark .quality.good{background:#1c4938;color:#9ae7c5}html.dark .quality.moderate{background:#4b3b1d;color:#ffda8a}html.dark .quality.poor{background:#512b1e;color:#ffb99a}html.dark .quality.danger{background:#502727;color:#ffaaaa}html.dark .alert{background:#49391e;border-color:#806b3e;color:#ffe0a0}html.dark .alert.good{background:#183c30;border-color:#32664f;color:#a6e9c8}html.dark .alert.error{background:#482827;border-color:#76413e;color:#ffc0bb}html.dark .chart-tab,html.dark .metric{color:var(--ink)}html.dark .series-tabs button[aria-pressed="true"]{color:#101820}
+.tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.export-card{padding:clamp(14px,3vw,24px);display:grid;gap:16px;align-content:start}
+.export-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px}
+.export-field{display:grid;gap:5px;align-content:start;font-weight:700;min-width:0}
+.export-field input,.export-field select,.export-actions button,.export-presets button{font:inherit;color:var(--ink);background:var(--surface2);border:1px solid var(--line);border-radius:10px;padding:7px 12px;min-height:44px;min-width:0}
+.export-card :is(input,select):focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.export-presets,.export-actions{display:flex;flex-wrap:wrap;gap:8px}
+.export-presets button[aria-pressed="true"],.export-actions .export-download{color:var(--accent);background:var(--accent-soft);border-color:var(--accent);font-weight:750}
+.export-card button:disabled{opacity:.55;cursor:default}
+.export-cols{border:1px solid var(--line);border-radius:12px;margin:0;min-width:0;padding:10px 12px;font-size:16px}
+.export-cols legend{font-weight:750;padding:0 5px}
+.export-col-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:8px 12px;margin-top:8px}
+.export-cols input{accent-color:var(--accent);margin:0 5px 0 0}
+.export-summary{margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(138px,1fr));gap:10px;background:var(--surface2);padding:12px;border-radius:12px}
+.export-summary dt{font-size:14px;color:var(--muted)}.export-summary dd{margin:3px 0 0;font-size:16px;font-weight:750;overflow-wrap:anywhere}
+.export-feedback{display:grid;gap:6px}.export-feedback progress{width:100%;height:14px;accent-color:var(--accent)}.export-feedback [data-error]{color:var(--bad)}
+#view-xuat-du-lieu.active~.screen-message{display:none!important}
+@media(max-width:560px){.tabs .tab{font-size:clamp(12px,3.7vw,16px);flex-direction:column;gap:3px;white-space:normal;line-height:1.16}.tabs .tab svg{width:18px;height:18px}.export-field input,.export-field select{font-size:16px}}
+</style>
+</head>
+<body>
+<div class="app">
+<header class="header">
+ <div class="brand"><div class="logo" aria-hidden="true"><svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17c4-6 7 6 11 0s7-6 11 0M3 23c4-6 7 6 11 0s7-6 11 0M8 8a6 6 0 0 1 11 1"/></svg></div><div class="brand-copy"><div class="brand-title">IAQ-EDU Monitor</div></div></div>
+ <div class="head-right"><span class="connection offline" id="connection"><i class="dot"></i><span id="connectionText">Đang tải</span></span><time class="clock" id="clock" aria-label="Gi&#7901; hi&#7879;n t&#7841;i">--:--:--</time><span class="freshness" id="freshness">Chưa có dữ liệu</span><button class="theme" id="themeButton" type="button" aria-label="Chuyển giao diện sáng hoặc tối" title="Chuyển giao diện"><svg id="themeIcon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg></button></div>
+</header>
+<nav class="tabs" aria-label="Điều hướng chính">
+ <button type="button" class="tab" data-view="tong-quan"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10H3zM9 20v-6h6v6"/></svg><span>Tổng quan</span></button>
+ <button type="button" class="tab" data-view="lich-su"><svg viewBox="0 0 24 24"><path d="M3 17 8 12l4 3 6-8 3 3M3 21h18"/></svg><span>Lịch sử</span></button>
+ <button type="button" class="tab" data-view="thiet-bi"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M9 4V2m6 2V2m-6 20v-2m6 2v-2M4 9H2m2 6H2m20-6h-2m2 6h-2"/></svg><span>Thiết bị</span></button>
+ <button type="button" class="tab" data-view="xuat-du-lieu"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg><span>Xuất dữ liệu</span></button>
+</nav>
+<aside class="alert" id="alertBar" aria-live="polite"><strong id="alertTitle">Thông báo</strong><span id="alertText"></span></aside>
+<main class="content" id="content">
+ <section class="view" id="view-tong-quan" aria-label="Tổng quan">
+  <article class="card aqi-card"><div class="aqi-info"><div class="eyebrow">Chất lượng không khí · AQI</div><div class="aqi-value" id="aqi">--</div><div class="quality" id="quality">Đang tải</div></div><div class="aqi-side" id="aqiCaption">Chỉ số dựa trên PM2.5</div></article>
+  <div class="metrics">
+   <article class="card metric"><div class="metric-label">CO₂</div><div><div class="metric-bottom"><span class="metric-number" id="co2">--</span><span class="unit">ppm</span></div><div class="metric-source" id="co2Source">Đang chờ dữ liệu</div></div></article>
+   <article class="card metric"><div class="metric-label">PM2.5</div><div><div class="metric-bottom"><span class="metric-number" id="pm25">--</span><span class="unit">µg/m³</span></div><div class="metric-source">PMS7003</div></div></article>
+   <article class="card metric"><div class="metric-label">PM10</div><div><div class="metric-bottom"><span class="metric-number" id="pm10">--</span><span class="unit">µg/m³</span></div><div class="metric-source">PMS7003</div></div></article>
+   <article class="card metric"><div class="metric-label">TVOC</div><div><div class="metric-bottom"><span class="metric-number" id="tvoc">--</span><span class="unit">ppb</span></div><div class="metric-source">CCS811</div></div></article>
+   <article class="card metric"><div class="metric-label">Nhiệt độ</div><div><div class="metric-bottom"><span class="metric-number" id="temp">--</span><span class="unit">°C</span></div><div class="metric-source">SCD41</div></div></article>
+   <article class="card metric"><div class="metric-label">Độ ẩm</div><div><div class="metric-bottom"><span class="metric-number" id="hum">--</span><span class="unit">%RH</span></div><div class="metric-source">SCD41</div></div></article>
+  </div>
+ </section>
+ <section class="view history-view" id="view-lich-su" aria-label="Lịch sử đo">
+  <article class="card history-card"><div class="history-head"><div><h1 class="section-title">Lịch sử đo</h1><p class="subtle">Tối đa 120 mẫu gần nhất</p></div></div>
+   <div class="series-tabs" role="group" aria-label="Chọn thông số biểu đồ"><button data-series="co2" aria-pressed="true">CO₂</button><button data-series="pm2_5" aria-pressed="false">PM2.5</button><button data-series="pm10" aria-pressed="false">PM10</button><button data-series="aqi" aria-pressed="false">AQI</button><button data-series="tvoc" aria-pressed="false">TVOC</button><button data-series="temperature" aria-pressed="false">Nhiệt độ</button><button data-series="humidity" aria-pressed="false">Độ ẩm</button></div>
+   <div class="chart-wrap"><canvas class="chart" id="historyChart" aria-label="Biểu đồ lịch sử, chạm hoặc rê để xem giá trị"></canvas><div class="chart-message" id="chartMessage">Đang tải lịch sử…</div><div class="tooltip" id="chartTooltip"></div></div>
+   <div class="chart-foot"><span id="chartRange">Chưa có mẫu</span><span>Đơn vị theo thông số</span></div>
+  </article>
+ </section>
+ <section class="view" id="view-thiet-bi" aria-label="Thiết bị">
+  <h1 class="section-title">Thiết bị và cảm biến</h1>
+  <div class="device-grid">
+   <article class="card info-card"><h2>Trạng thái cảm biến</h2>
+    <div class="device-row"><strong class="device-name">PMS7003</strong><span class="device-state" id="pmsState"><i class="dot"></i><span>Đang tải</span></span><span class="device-age" id="pmsAge">Cập nhật cách đây: --</span></div>
+    <div class="device-row"><strong class="device-name">SCD41</strong><span class="device-state" id="scdState"><i class="dot"></i><span>Đang tải</span></span><span class="device-age" id="scdAge">Cập nhật cách đây: --</span></div>
+    <div class="device-row"><strong class="device-name">CCS811</strong><span class="device-state" id="ccsState"><i class="dot"></i><span>Đang tải</span></span><span class="device-age" id="ccsAge">Cập nhật cách đây: --</span></div>
+   </article>
+   <article class="card info-card"><h2>Thông tin thiết bị</h2>
+    <div class="info-pair"><span>Tên</span><strong id="infoName">--</strong></div><div class="info-pair"><span>IP</span><strong id="infoIp">--</strong></div><div class="info-pair"><span>Wi-Fi / SSID AP</span><strong id="infoSsid">--</strong></div><div class="info-pair"><span>RSSI</span><strong id="infoRssi">--</strong></div><div class="info-pair"><span>Thời gian chạy</span><strong id="infoUptime">--</strong></div><div class="info-pair"><span>Firmware</span><strong id="infoFirmware">--</strong></div><div class="info-pair"><span>Heap trống</span><strong id="infoHeap">--</strong></div><div class="info-pair"><span>Số mẫu lịch sử</span><strong id="infoHistory">--</strong></div>
+   </article>
+   <footer class="footer"><span><b>IAQ-EDU Monitor</b> · PBL5 · Lưu trữ lịch sử trên ESP32</span><span>AQI từ PM2.5 · Dữ liệu cập nhật tự động</span></footer>
+  </div>
+ </section>
+ <section class="view" id="view-xuat-du-lieu" aria-label="Xuất dữ liệu">
+  <article class="card export-card">
+   <h1 class="section-title">Xuất dữ liệu</h1>
+   <div class="export-fields">
+    <label class="export-field">Nguồn<select id="exportSource"><option value="device">Bộ nhớ thiết bị (offline)</option><option value="cloud">Cloud Supabase</option></select></label>
+    <label class="export-field">Định dạng<select id="exportFormat"><option value="csv">CSV</option><option value="sql">SQL INSERT</option><option value="json">JSON</option></select></label>
+    <div id="exportCredentials" hidden><label class="export-field">Khóa xuất dữ liệu<input id="exportKey" type="password" autocomplete="off" spellcheck="false" maxlength="64" aria-describedby="exportCloudHint"></label><p class="subtle" id="exportCloudHint"></p></div>
+   </div>
+   <div>
+    <div class="export-fields">
+     <label class="export-field">Từ (giờ Việt Nam)<input type="datetime-local" id="exportFrom" step="1"></label>
+     <label class="export-field">Đến (giờ Việt Nam)<input type="datetime-local" id="exportTo" step="1"></label>
+    </div>
+    <div class="export-presets" id="exportPresets" role="group" aria-label="Khoảng thời gian" style="margin-top:8px">
+     <button type="button" data-hours="24" aria-pressed="false">24 giờ</button>
+     <button type="button" data-hours="168" aria-pressed="false">7 ngày</button>
+     <button type="button" data-hours="720" aria-pressed="false">30 ngày</button>
+     <button type="button" data-hours="" aria-pressed="true">Tất cả</button>
+    </div>
+    <p class="subtle" id="exportDateHint"></p>
+   </div>
+   <fieldset class="export-cols"><legend>Cột dữ liệu</legend>
+    <p class="subtle">Tệp luôn có thời gian đo, giờ Việt Nam và nguồn thời gian.</p>
+    <div class="export-col-grid" id="exportColumns"></div>
+   </fieldset>
+   <dl class="export-summary">
+    <div><dt>Số bản ghi</dt><dd id="exportCount">—</dd></div>
+    <div><dt>Thời gian đầu</dt><dd id="exportFirst">—</dd></div>
+    <div><dt>Thời gian cuối</dt><dd id="exportLast">—</dd></div>
+    <div><dt>Dung lượng ước tính</dt><dd id="exportSize">—</dd></div>
+   </dl>
+   <div class="export-actions">
+    <button type="button" id="exportPreview">Xem tóm tắt</button>
+    <button type="button" id="exportDownload" class="export-download" disabled>Tải tệp</button>
+    <button type="button" id="exportCancel" hidden>Hủy</button>
+   </div>
+   <div class="export-feedback"><progress id="exportProgress" max="1" aria-label="Tiến độ xuất dữ liệu" hidden></progress><p class="subtle" id="exportMessage" role="status"></p></div>
+  </article>
+ </section>
+ <div class="screen-message" id="screenMessage" role="status">Đang tải dữ liệu từ ESP32…</div>
+</main>
+</div>
+<script>
+(()=>{'use strict';
+const $=id=>document.getElementById(id),views=['tong-quan','lich-su','thiet-bi','xuat-du-lieu'];
+const seriesInfo={co2:['CO₂','ppm'],pm2_5:['PM2.5','µg/m³'],pm10:['PM10','µg/m³'],aqi:['AQI',''],tvoc:['TVOC','ppb'],temperature:['Nhiệt độ','°C'],humidity:['Độ ẩm','%RH']};
+let statusData=null,records=[],infoData=null,selected='co2',historyState='loading',lastSuccess=0,online=false,chartPoints=[],demoMode=new URLSearchParams(location.search).has('demo'),refreshing=false;
+const fmt=(v,d=0)=>typeof v==='number'&&Number.isFinite(v)?v.toLocaleString('vi-VN',{minimumFractionDigits:d,maximumFractionDigits:d}):'--';
+function route(){const wanted=location.hash.slice(1),view=views.includes(wanted)?wanted:'tong-quan';if(!location.hash)history.replaceState(null,'','#tong-quan');document.querySelectorAll('.tab').forEach(b=>{if(b.dataset.view===view)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});views.forEach(v=>{$('view-'+v).classList.toggle('active',v===view)});if(view==='lich-su')drawChart()}
+document.querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{if(location.hash!=='#'+b.dataset.view)location.hash=b.dataset.view}));window.addEventListener('hashchange',route);route();
+const darkSaved=localStorage.getItem('iaq-dark')==='true';if(darkSaved)document.documentElement.classList.add('dark');$('themeButton').addEventListener('click',()=>{const dark=document.documentElement.classList.toggle('dark');localStorage.setItem('iaq-dark',String(dark));$('themeButton').setAttribute('aria-pressed',String(dark));drawChart()});
+function setConnection(kind,text){const el=$('connection');el.className='connection '+kind;$('connectionText').textContent=text}
+function showAlert(title,text,kind=''){const bar=$('alertBar');bar.className='alert show '+kind;$('alertTitle').textContent=title;$('alertText').textContent=text}
+function hideAlert(){$('alertBar').className='alert'}
+async function getJson(url,timeoutMs=5000){const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);try{const response=await fetch(url,{cache:'no-store',signal:controller.signal});if(!response.ok)throw Error(url);return await response.json()}finally{clearTimeout(timer)}}
+function sensor(id,ageId,ok,age){const el=$(id);el.className='device-state '+(ok?'online':'offline');el.querySelector('.dot').style.background=ok?'#08704e':'#a52222';el.querySelector('span').textContent=ok?'Hoạt động':'Mất dữ liệu';$(ageId).textContent='Cập nhật cách đây: '+(age==null?'--':fmt(age/1000,1)+' giây')}
+function qualityText(d){const q=String(d.quality||'').toLowerCase();if(q.includes('tốt')||q.includes('tot'))return ['Tốt','good'];if(q.includes('trung'))return ['Trung bình','moderate'];if(q.includes('nguy'))return ['Nguy hiểm','danger'];if(q.includes('không tốt')||q.includes('kem')||q.includes('kém'))return ['Kém','poor'];if(typeof d.aqi==='number')return d.aqi<=50?['Tốt','good']:d.aqi<=100?['Trung bình','moderate']:d.aqi<=150?['Kém','poor']:['Nguy hiểm','danger'];return ['Chưa đủ dữ liệu','']}
+function renderStatus(d){statusData=d;const sensors=d.sensors||{};online=true;lastSuccess=Date.now();setConnection('online','Đang hoạt động');$('freshness').textContent='Dữ liệu vừa cập nhật';$('aqi').textContent=fmt(d.aqi);const [q,klass]=qualityText(d);$('quality').textContent=q;$('quality').className='quality '+klass;$('co2').textContent=fmt(d.co2);$('co2Source').textContent=d.co2_source==='estimated'?'Ước tính demo':d.co2_source==='sensor'?'Đo trực tiếp từ SCD41':'Chưa có dữ liệu';$('pm25').textContent=fmt(d.pm2_5);$('pm10').textContent=fmt(d.pm10);$('tvoc').textContent=fmt(d.tvoc);$('temp').textContent=fmt(d.temperature,1);$('hum').textContent=fmt(d.humidity,1);
+ sensor('pmsState','pmsAge',!!sensors.pms,d.age_ms?.pms);sensor('scdState','scdAge',!!sensors.scd,d.age_ms?.scd);sensor('ccsState','ccsAge',!!sensors.ccs,d.age_ms?.ccs);
+ const issues=[];if(sensors.pms&&d.aqi>150)issues.push('AQI cao: '+fmt(d.aqi));if(sensors.pms&&d.pm2_5>65)issues.push('PM2.5 cao: '+fmt(d.pm2_5)+' µg/m³');if(sensors.scd&&d.co2>1500)issues.push('CO₂ cao: '+fmt(d.co2)+' ppm');if(issues.length)showAlert('Cảnh báo',issues.join(' · '));else if(!sensors.pms&&!sensors.scd&&!sensors.ccs)showAlert('Đang chờ cảm biến','Chưa nhận được dữ liệu cảm biến.','error');else hideAlert();$('screenMessage').style.display='none';}
+function uptime(s){if(!Number.isFinite(s))return '--';const day=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60),sec=Math.floor(s%60);return day?`${day} ngày ${h} giờ`:h?`${h} giờ ${m} phút`:m?`${m} phút ${sec} giây`:`${sec} giây`}
+function renderInfo(d){infoData=d;$('infoName').textContent=d.device||'--';const sta=d.sta||{},ap=d.ap||{};$('infoIp').textContent=sta.connected?sta.ip:(ap.ip||'--');$('infoSsid').textContent=sta.connected?('Wi-Fi đã kết nối · AP: '+(ap.ssid||'--')):('AP: '+(ap.ssid||'--'));$('infoRssi').textContent=sta.connected&&typeof sta.rssi==='number'?fmt(sta.rssi)+' dBm':'Không kết nối Wi-Fi';$('infoFirmware').textContent=d.firmware||'--';$('infoHeap').textContent=typeof d.heap_free==='number'?fmt(d.heap_free)+' byte':'--';$('infoHistory').textContent=typeof d.history?.count==='number'?fmt(d.history.count)+' mẫu':'--';if(statusData)$('infoUptime').textContent=uptime(statusData.uptime_s)}
+async function refresh(){if(refreshing)return;refreshing=true;try{if(demoMode){if(new URLSearchParams(location.search).get('demo')==='loading'){setConnection('offline','Đang tải');$('freshness').textContent='Chưa có dữ liệu';$('screenMessage').style.display='block';$('screenMessage').textContent='Đang tải dữ liệu từ ESP32…';showAlert('Đang tải dữ liệu','Đang chờ dữ liệu từ cảm biến.');return}renderStatus(demoStatus());renderInfo(demoInfo());return}renderStatus(await getJson('/api/status'));try{renderInfo(await getJson('/api/info'))}catch(_){}}catch(_){online=false;setConnection('offline','Mất kết nối');$('freshness').textContent=lastSuccess?'Thử kết nối lại…':'Không nhận được dữ liệu';$('screenMessage').style.display='block';$('screenMessage').textContent=lastSuccess?'Mất kết nối · Đang thử lại…':'Không kết nối được ESP32 · Đang thử lại…';showAlert('Mất kết nối','Đang tự động thử kết nối lại với ESP32.','error')}finally{refreshing=false}}
+async function loadHistory(){if(new URLSearchParams(location.search).get('demo')==='offline'){historyState='error';records=[];drawChart();return}if(demoMode){const state=new URLSearchParams(location.search).get('demo');if(state==='loading'){historyState='loading';records=[]}else if(state==='history-error'){historyState='error';records=[]}else if(state==='history-empty'){historyState='empty';records=[]}else{historyState='ready';records=demoHistory()}drawChart();return}try{const data=await getJson('/api/history?limit=120');records=Array.isArray(data)?data:[];historyState=records.length?'ready':'empty'}catch(_){historyState='error'}drawChart()}
+function historyDates(){const uptimes=records.map(r=>Number(r?.uptime)),dates=Array(records.length);if(!records.length)return dates;const last=uptimes.length-1,current=Number(statusData?.uptime_s),latest=uptimes[last],age=Number.isFinite(current)&&Number.isFinite(latest)&&current>=latest?current-latest:0;dates[last]=new Date(Date.now()-age*1000);for(let i=last;i>0;i--){const before=uptimes[i-1],after=uptimes[i],delta=Number.isFinite(before)&&Number.isFinite(after)&&after>before?after-before:60;dates[i-1]=new Date(dates[i].getTime()-delta*1000)}return dates}
+function timeLabel(date,format){if(!date)return '--:--';const h=String(date.getHours()).padStart(2,'0'),m=String(date.getMinutes()).padStart(2,'0');return format==='minute'?h+':'+m:h}
+function drawChart(){const c=$('historyChart'),wrap=c.parentElement,rect=wrap.getBoundingClientRect();if(rect.width<1||rect.height<1)return;const ratio=Math.min(devicePixelRatio||1,2),w=rect.width,h=rect.height;c.width=Math.round(w*ratio);c.height=Math.round(h*ratio);const ctx=c.getContext('2d');ctx.setTransform(ratio,0,0,ratio,0,0);ctx.clearRect(0,0,w,h);const msg=$('chartMessage'),tooltip=$('chartTooltip');tooltip.style.display='none';if(historyState==='loading'){msg.textContent='Đang tải lịch sử…';msg.style.display='grid';return}if(historyState==='error'){msg.textContent='Không tải được lịch sử đo. Sẽ tự thử lại.';msg.style.display='grid';return}if(!records.length){msg.textContent='Đang chờ mẫu đo đầu tiên.';msg.style.display='grid';return}
+ const [name,unit]=seriesInfo[selected],dates=historyDates(),valid=records.map((r,index)=>({r,index,value:r[selected],date:dates[index]})).filter(p=>typeof p.value==='number'&&Number.isFinite(p.value));if(!valid.length){msg.textContent='Chưa có dữ liệu hợp lệ cho '+name+'.';msg.style.display='grid';return}msg.style.display='none';const left=Math.min(76,w*.15),right=w-18,top=16,bottom=h-54,min0=Math.min(...valid.map(p=>p.value)),max0=Math.max(...valid.map(p=>p.value)),pad=Math.max((max0-min0)*.15,selected==='temperature'||selected==='humidity'?.5:1),min=Math.max(0,min0-pad),max=max0+pad||min+1,x=p=>{const t=p.date?.getTime(),first=valid[0].date?.getTime(),now=Date.now(),span=now-first;return Number.isFinite(t)&&Number.isFinite(first)&&span>0?left+(t-first)/span*(right-left):left+(records.length<=1?.5:p.index/(records.length-1))*(right-left)},y=v=>bottom-(v-min)/(max-min)*(bottom-top),dark=document.documentElement.classList.contains('dark'),grid=dark?'#3c5261':'#dce6ed',muted=dark?'#b1c4d0':'#526c7f',line='#1677bd';ctx.font='14px system-ui';ctx.fillStyle=muted;ctx.strokeStyle=grid;ctx.lineWidth=1;ctx.textAlign='right';for(let i=0;i<=4;i++){const v=min+(max-min)*i/4,yy=y(v);ctx.beginPath();ctx.moveTo(left,yy);ctx.lineTo(right,yy);ctx.stroke();ctx.fillText(selected==='temperature'||selected==='humidity'?v.toFixed(1):Math.round(v).toString(),left-8,yy+5)}const firstTime=valid[0].date?.getTime(),now=Date.now(),span=Number.isFinite(firstTime)?Math.max(0,now-firstTime):0,labels=Math.min(5,Math.max(2,Math.floor((right-left)/100))),labelFormat=span/Math.max(1,labels-1)<3600000?'minute':'hour';ctx.textAlign='center';ctx.textBaseline='top';for(let i=0;i<labels;i++){const tick=new Date(now-span+(span*i/(labels-1)));ctx.fillText(timeLabel(tick,labelFormat),left+(right-left)*i/(labels-1),bottom+9)};ctx.beginPath();valid.forEach((p,i)=>i?ctx.lineTo(x(p),y(p.value)):ctx.moveTo(x(p),y(p.value)));ctx.strokeStyle=line;ctx.lineWidth=3;ctx.lineJoin='round';ctx.lineCap='round';ctx.stroke();valid.forEach(p=>{ctx.beginPath();ctx.arc(x(p),y(p.value),4,0,Math.PI*2);ctx.fillStyle=line;ctx.fill()});chartPoints=valid.map(p=>({...p,px:x(p),py:y(p.value)}));$('chartRange').textContent=records.length+' mẫu gần nhất · '+name+(unit?' · '+unit:'');c._chart={left,right,top,bottom};}
+function pointAt(e){if(!chartPoints.length)return;const rect=$('historyChart').getBoundingClientRect(),px=e.clientX-rect.left,py=e.clientY-rect.top;let near=chartPoints[0],dist=Infinity;for(const p of chartPoints){const d=(p.px-px)**2+(p.py-py)**2;if(d<dist){dist=d;near=p}}const tt=$('chartTooltip'),[name,unit]=seriesInfo[selected],date=near.date,time=date?[String(date.getHours()).padStart(2,'0'),String(date.getMinutes()).padStart(2,'0'),String(date.getSeconds()).padStart(2,'0')].join(':'):'--:--:--';tt.textContent=`${name}: ${fmt(near.value,selected==='temperature'||selected==='humidity'?1:0)} ${unit} \u00b7 ${time}`;tt.style.display='block';const x=Math.min(Math.max(4,near.px+10),rect.width-tt.offsetWidth-4),y=Math.max(4,near.py-tt.offsetHeight-10);tt.style.left=x+'px';tt.style.top=y+'px'}
+const chart=$('historyChart');chart.addEventListener('pointermove',pointAt);chart.addEventListener('pointerdown',e=>{chart.setPointerCapture?.(e.pointerId);pointAt(e)});chart.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')$('chartTooltip').style.display='none'});document.querySelectorAll('.series-tabs button').forEach(b=>b.addEventListener('click',()=>{selected=b.dataset.series;document.querySelectorAll('.series-tabs button').forEach(x=>x.setAttribute('aria-pressed',String(x===b)));drawChart()}));let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(drawChart,100)});
+function demoStatus(){const mode=new URLSearchParams(location.search).get('demo');if(mode==='loading')return {room_name:'Đang tải dữ liệu',sensors:{pms:false,scd:false,ccs:false}};if(mode==='null')return {room_id:'DEMO',room_name:'Phòng học demo có tên dài để kiểm tra cắt chữ',aqi:null,quality:'Chưa đủ dữ liệu',co2:null,pm2_5:null,pm10:null,tvoc:null,temperature:null,humidity:null,uptime_s:4000,sensors:{pms:false,scd:false,ccs:false},age_ms:{pms:null,scd:null,ccs:null}};return {room_id:'DEMO',room_name:'Phòng học IAQ-EDU Demo',aqi:58,quality:'Trung bình',co2:2356,co2_source:'sensor',pm2_5:18,pm10:31,tvoc:125,temperature:27.4,humidity:63.2,uptime_s:172800,sensors:{pms:true,scd:true,ccs:true},age_ms:{pms:1500,scd:2300,ccs:5100}}}
+function demoInfo(){return {device:'iaq-DEMO',firmware:'2.0.2-demo',sta:{connected:true,ip:'192.168.1.24',ssid:'Phong hoc Wi-Fi',rssi:-57},ap:{ssid:'IAQ-EDU',ip:'192.168.4.1'},heap_free:184320,history:{count:new URLSearchParams(location.search).get('demo')==='history-empty'?0:96,capacity:10080}}}function demoHistory(){const now=172800;return Array.from({length:80},(_,i)=>({uptime:now-(79-i)*60,aqi:48+Math.round(Math.sin(i/8)*18),pm2_5:16+Math.round(Math.sin(i/7)*6),pm10:28+Math.round(Math.cos(i/9)*8),co2:900+Math.round(Math.sin(i/10)*120),tvoc:90+Math.round(Math.cos(i/8)*30),temperature:27+Math.sin(i/15),humidity:60+Math.cos(i/12)*4}))}
+const exportDemo = new URLSearchParams(location.search).get('demo');
+const exportDemoNow = Math.floor(Date.now() / 1000) * 1000;
+const vietnamOffset = 7 * 3600000;
+const vietnamDate = new Intl.DateTimeFormat('vi-VN', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh'
+});
+const fixedColumns = ['recorded_at', 'time_vietnam', 'time_source'];
+const exportColumns = [
+  ['co2_ppm', 'CO₂ (ppm)', 'integer'], ['co2_source', 'Nguồn CO₂', 'text'],
+  ['pm1_0', 'PM1.0 (µg/m³)', 'integer'], ['pm2_5', 'PM2.5 (µg/m³)', 'integer'],
+  ['pm10', 'PM10 (µg/m³)', 'integer'], ['aqi', 'AQI', 'integer'],
+  ['temperature_c', 'Nhiệt độ (°C)', 'numeric'], ['humidity_pct', 'Độ ẩm (%RH)', 'numeric'],
+  ['tvoc_ppb', 'TVOC (ppb)', 'integer'], ['eco2_ppm', 'eCO₂ (ppm)', 'integer'],
+  ['boot_id', 'Mã lần khởi động', 'text'], ['uptime_s', 'Thời gian chạy (s)', 'bigint'],
+  ['received_at', 'Thời gian máy chủ nhận', 'timestamptz', true],
+  ['device_id', 'ID thiết bị Cloud', 'bigint', true], ['id', 'ID bản ghi Cloud', 'bigint', true]
+];
+const sqlColumns = [
+  ['recorded_at', 'timestamptz'], ['time_vietnam', 'text'], ['time_source', 'text'],
+  ...exportColumns.map(([name, , type]) => [name, type])
+];
+const columnTypes = Object.fromEntries(sqlColumns);
+const exportKeySlot = 'iaq-export-key';
+const apAddress = '192.168.4.1';
+const exportKeyInput = $('exportKey');
+let exportController = null, exportSummary = null;
+let exportPreset = '';
+
+for (const [name, label, , cloudOnly] of exportColumns) {
+  const field = document.createElement('label');
+  const input = document.createElement('input');
+  input.type = 'checkbox';
+  input.value = name;
+  input.checked = name !== 'device_id' && name !== 'id';
+  if (cloudOnly) field.dataset.cloudOnly = '';
+  field.append(input, label);
+  $('exportColumns').append(field);
+}
+try { exportKeyInput.value = sessionStorage.getItem(exportKeySlot) || ''; } catch (_) {}
+
+function exportMessage(message, error = false) {
+  $('exportMessage').textContent = message;
+  $('exportMessage').toggleAttribute('data-error', error);
+}
+
+function updateExportControls() {
+  const cloud = $('exportSource').value === 'cloud', busy = !!exportController;
+  $('exportCredentials').hidden = !cloud;
+  document.querySelectorAll('#exportColumns [data-cloud-only]').forEach(label => { label.hidden = !cloud; });
+  $('exportCloudHint').textContent = exportDemo !== null
+    ? 'Có thể để trống khóa khi xem demo.'
+    : location.hostname === apAddress
+      ? 'Nếu mạng IAQ-EDU không có Internet, hãy chọn bộ nhớ thiết bị.'
+      : 'Khóa được lưu trong phiên của tab này.';
+  $('exportDateHint').textContent = cloud
+    ? 'Mẫu thiếu giờ đo được lọc theo giờ máy chủ nhận.'
+    : 'Chọn Tất cả để gồm cả các mẫu chưa xác định được giờ đo.';
+  $('exportPreview').disabled = busy;
+  $('exportDownload').disabled = busy || !exportSummary?.count;
+  $('exportCancel').hidden = !busy;
+  $('exportProgress').hidden = !busy;
+  document.querySelectorAll('#view-xuat-du-lieu select, #view-xuat-du-lieu input, #exportPresets button')
+    .forEach(input => { input.disabled = busy; });
+}
+
+function showExportSummary(summary) {
+  const displayDate = value => value ? vietnamDate.format(new Date(value)) : '—';
+  $('exportCount').textContent = summary ? fmt(summary.count) : '—';
+  $('exportFirst').textContent = displayDate(summary?.first_at);
+  $('exportLast').textContent = displayDate(summary?.last_at);
+  $('exportSize').textContent = summary ? fmt(summary.bytes / 1024, 1) + ' KiB' : '—';
+}
+
+function resetExport() {
+  exportSummary = null;
+  showExportSummary(null);
+  updateExportControls();
+  exportMessage('');
+}
+
+function setExportPreset(hours) {
+  exportPreset = hours;
+  const to = Math.ceil(Date.now() / 1000) * 1000 + 1000;
+  const inputTime = value => new Date(value + vietnamOffset).toISOString().slice(0, 19);
+  $('exportFrom').value = hours ? inputTime(to - Number(hours) * 3600000) : '';
+  $('exportTo').value = hours ? inputTime(to) : '';
+  document.querySelectorAll('#exportPresets button').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.hours === exportPreset)));
+  resetExport();
+}
+
+function readExportOptions() {
+  const bound = id => {
+    const input = $(id);
+    if (input.validity.badInput) throw Error('Ngày hoặc giờ không hợp lệ.');
+    if (!input.value) return null;
+    const time = Date.parse(input.value + '+07:00');
+    if (!Number.isFinite(time) || time <= 0 || time >= 4294967296000) {
+      throw Error('Ngày hoặc giờ không hợp lệ.');
+    }
+    return new Date(time).toISOString();
+  };
+  const from = bound('exportFrom'), to = bound('exportTo');
+  if (from && to && from >= to) throw Error('Thời điểm bắt đầu phải trước thời điểm kết thúc.');
+  const cloud = $('exportSource').value === 'cloud';
+  const selectedColumns = exportColumns.filter(([name, , , cloudOnly]) =>
+    (cloud || !cloudOnly) && $('exportColumns').querySelector('input[value="' + name + '"]').checked);
+  return {cloud, from, to, key: exportKeyInput.value.trim(), format: $('exportFormat').value,
+    columns: fixedColumns.concat(selectedColumns.map(([name]) => name))};
+}
+
+async function exportFetch(url, init, signal, read, timeout = 15000) {
+  const request = new AbortController();
+  const abort = () => request.abort(signal.reason);
+  signal.throwIfAborted();
+  signal.addEventListener('abort', abort, {once: true});
+  let timeoutId;
+  try {
+    timeoutId = setTimeout(() => request.abort(new DOMException('Timeout', 'TimeoutError')), timeout);
+    const response = await fetch(url, {...init, redirect: 'error', cache: 'no-store', signal: request.signal});
+    return await read(response);
+  } finally {
+    clearTimeout(timeoutId);
+    signal.removeEventListener('abort', abort);
+  }
+}
+
+async function readCloudConfig(signal) {
+  const info = infoData || await exportFetch('/api/info', {}, signal, response => {
+    if (!response.ok) throw Error('Không lấy được cấu hình từ thiết bị.');
+    return response.json();
+  });
+  const cloud = info.cloud;
+  if (!cloud?.url?.startsWith('https://') || !cloud.anon_key || !cloud.device_code) {
+    throw Error('Chưa cấu hình Cloud Supabase trong WiFiManager.');
+  }
+  return cloud;
+}
+
+async function cloudRpc(config, options, fn, extra, signal) {
+  if (navigator.onLine === false) throw Error('Trình duyệt đang ngoại tuyến. Hãy chọn bộ nhớ thiết bị.');
+  const headers = {'Content-Type': 'application/json', apikey: config.anon_key};
+  if (!config.anon_key.startsWith('sb_publishable_')) headers.Authorization = 'Bearer ' + config.anon_key;
+  const body = JSON.stringify({device_code: config.device_code, export_key: options.key,
+    from: options.from, to: options.to, ...extra});
+  return exportFetch(config.url + '/rest/v1/rpc/' + fn, {method: 'POST', headers, body}, signal,
+    async response => {
+      if (response.ok) return response.json();
+      const problem = await response.json().catch(() => ({}));
+      if (problem.code === '42501' || response.status === 403) throw Error('Khóa xuất dữ liệu hoặc mã thiết bị không đúng.');
+      if (response.status === 401) throw Error('Supabase từ chối khóa công khai hoặc khóa xuất dữ liệu.');
+      if (response.status === 404) throw Error('Chưa tìm thấy RPC xuất dữ liệu trên Supabase.');
+      throw Error('Supabase trả về lỗi HTTP ' + response.status + '.');
+    });
+}
+
+const toIso = value => value ? new Date(value).toISOString() : null;
+function prepareExportRow(row) {
+  const recorded = toIso(row.recorded_at);
+  return {...row, recorded_at: recorded, received_at: toIso(row.received_at),
+    time_vietnam: recorded ? new Date(Date.parse(recorded) + vietnamOffset).toISOString().slice(0, -1) + '+07:00' : null};
+}
+
+function demoExportRows(options) {
+  if (exportDemo === 'history-empty') return [];
+  if (exportDemo === 'history-error') throw Error('Không tải được dữ liệu demo.');
+  if (exportDemo === 'offline') throw Error('Không kết nối được thiết bị demo.');
+  if (options.cloud && exportDemo === 'export-wrong-key') throw Error('Khóa xuất dữ liệu hoặc mã thiết bị không đúng.');
+  return demoHistory().map((row, i) => {
+    const time = new Date(exportDemoNow - (80 - i) * 60000).toISOString();
+    const hasTime = i > 3;
+    return {id: String(i + 1), device_id: '1', boot_id: 'demo-boot', uptime_s: row.uptime,
+      recorded_at: hasTime ? time : null, received_at: options.cloud ? time : null,
+      time_source: hasTime ? (i < 10 ? 'estimated' : 'ntp') : options.cloud ? 'received' : 'unknown',
+      co2_ppm: row.co2, co2_source: 'sensor', pm1_0: Math.round(row.pm2_5 / 2),
+      pm2_5: row.pm2_5, pm10: row.pm10, aqi: row.aqi, tvoc_ppb: row.tvoc, eco2_ppm: row.co2 + 30,
+      temperature_c: Number(row.temperature.toFixed(1)), humidity_pct: Number(row.humidity.toFixed(1))};
+  }).filter(row => {
+    const moment = row.recorded_at || row.received_at;
+    return (!options.from || (moment && moment >= options.from)) && (!options.to || (moment && moment < options.to));
+  });
+}
+
+async function readDeviceRows(options, signal, onPage) {
+  const query = new URLSearchParams();
+  if (options.from) query.set('from', Date.parse(options.from) / 1000);
+  if (options.to) query.set('to', Date.parse(options.to) / 1000);
+  await exportFetch('/api/export.csv?' + query, {}, signal, async response => {
+    if (!response.ok || !response.body) throw Error('Không đọc được lịch sử trong bộ nhớ thiết bị.');
+    const reader = response.body.getReader(), decoder = new TextDecoder();
+    let buffer = '', headers = null, page = [];
+    try {
+      while (true) {
+        const {value, done} = await reader.read();
+        buffer += decoder.decode(value, {stream: !done});
+        let newline;
+        while ((newline = buffer.indexOf('\n')) !== -1) {
+          const line = buffer.slice(0, newline).trimEnd();
+          buffer = buffer.slice(newline + 1);
+          if (!line) continue;
+          const cells = line.split(',');
+          if (!headers) {
+            if (cells[0] !== 'boot_id' || !cells.includes('time_source')) throw Error('CSV của thiết bị không hợp lệ.');
+            headers = cells;
+            continue;
+          }
+          if (cells.length !== headers.length) throw Error('CSV của thiết bị không đầy đủ.');
+          page.push(Object.fromEntries(headers.map((name, i) => {
+            const cell = cells[i];
+            const numeric = ['integer', 'numeric', 'bigint'].includes(columnTypes[name]);
+            return [name, cell === '' ? null : numeric ? Number(cell) : cell];
+          })));
+          if (page.length === 128) { onPage(page); page = []; }
+        }
+        if (done) break;
+      }
+      if (!headers || buffer.length) throw Error('CSV của thiết bị không đầy đủ.');
+      if (page.length) onPage(page);
+    } finally {
+      await reader.cancel().catch(() => {});
+      reader.releaseLock();
+    }
+  }, 90000);
+}
+
+async function readExportRows(options, summary, signal, onPage) {
+  if (exportDemo !== null) {
+    const rows = demoExportRows(options);
+    for (let i = 0; i < rows.length; i += 10) {
+      if (summary) await new Promise(resolve => setTimeout(resolve, 80));
+      signal.throwIfAborted();
+      onPage(rows.slice(i, i + 10));
+    }
+    return;
+  }
+  if (!options.cloud) return readDeviceRows(options, signal, onPage);
+  let cursor = '0';
+  const limit = 500, last = BigInt(summary.last_id);
+  while (BigInt(cursor) < last) {
+    const page = await cloudRpc(summary.config, options, 'export_measurements', {after_id: cursor, limit}, signal);
+    if (!page.length) break;
+    const next = String(page[page.length - 1].id);
+    if (BigInt(next) <= BigInt(cursor)) throw Error('Supabase trả về vị trí phân trang không hợp lệ.');
+    const matching = page.filter(row => BigInt(row.id) <= last);
+    if (matching.length) onPage(matching);
+    if (page.length < limit) break;
+    cursor = next;
+  }
+}
+
+function createExportFile(options) {
+  const {format, columns} = options;
+  const csv = value => value == null ? '' : /[",\r\n]/.test(String(value))
+    ? '"' + String(value).replace(/"/g, '""') + '"' : String(value);
+  const sql = value => value == null ? 'NULL' : typeof value === 'number' ? String(value)
+    : "'" + String(value).replace(/'/g, "''") + "'";
+  const sqlHeader = 'INSERT INTO iaq_export (' + columns.join(', ') + ') VALUES\n';
+  const parts = format === 'csv' ? ['\ufeff' + columns.join(',') + '\r\n'] : format === 'sql'
+    ? ['BEGIN;\nCREATE TABLE IF NOT EXISTS iaq_export (\n  ' +
+        sqlColumns.map(([name, type]) => name + ' ' + type).join(',\n  ') + '\n);\n']
+    : ['[\n'];
+  let count = 0;
+  return {
+    add(rows) {
+      const selected = rows.map(row => {
+        const source = prepareExportRow(row);
+        return Object.fromEntries(columns.map(name => [name, source[name] ?? null]));
+      });
+      if (format === 'csv') {
+        parts.push(selected.map(row => columns.map(name => csv(row[name])).join(',')).join('\r\n') + '\r\n');
+      } else if (format === 'json') {
+        parts.push((count ? ',\n' : '') + selected.map(row => JSON.stringify(row)).join(',\n'));
+      } else {
+        parts.push(sqlHeader + selected.map(row => '  (' + columns.map(name => sql(row[name])).join(', ') + ')').join(',\n') + ';\n');
+      }
+      count += rows.length;
+    },
+    finish() {
+      if (format === 'json') parts.push('\n]\n');
+      if (format === 'sql') parts.push('COMMIT;\n');
+      const types = {csv: 'text/csv', json: 'application/json', sql: 'application/sql'};
+      return new Blob(parts, {type: types[format] + ';charset=utf-8'});
+    }
+  };
+}
+
+async function summarizeExport(options, signal) {
+  let summary = {count: 0, first_at: null, last_at: null, without_recorded_at: 0};
+  if (options.cloud && exportDemo === null) {
+    const config = await readCloudConfig(signal);
+    if (!/^[A-Za-z0-9_-]{32,64}$/.test(options.key)) throw Error('Nhập khóa xuất dữ liệu từ 32 đến 64 ký tự.');
+    summary = {...await cloudRpc(config, options, 'export_summary', {}, signal), config};
+  } else {
+    await readExportRows(options, null, signal, page => {
+      for (const row of page) {
+        summary.count++;
+        if (!row.recorded_at) summary.without_recorded_at++;
+        const moment = row.recorded_at || row.received_at;
+        if (!moment) continue;
+        if (!summary.first_at || moment < summary.first_at) summary.first_at = moment;
+        if (!summary.last_at || moment > summary.last_at) summary.last_at = moment;
+      }
+    });
+  }
+  const example = createExportFile(options);
+  const overhead = example.finish().size;
+  const rowExample = {...Object.fromEntries(options.columns.map(name => [name, 999.9])),
+    id: '123456789', device_id: '123', boot_id: '000000000000-0000000000000000', co2_source: 'estimated',
+    time_source: 'estimated', recorded_at: '2026-01-01T00:00:00Z', received_at: '2026-01-01T00:00:00Z'};
+  const sampleFile = createExportFile(options);
+  sampleFile.add(Array(100).fill(rowExample));
+  summary.bytes = overhead + Math.ceil((sampleFile.finish().size - overhead) / 100 * summary.count);
+  return summary;
+}
+
+async function runExport(download) {
+  if (exportController) return;
+  let options;
+  try { options = readExportOptions(); }
+  catch (error) { exportMessage(error.message, true); return; }
+  const controller = new AbortController(), signal = controller.signal, progress = $('exportProgress');
+  exportController = controller;
+  if (!download) { exportSummary = null; showExportSummary(null); }
+  updateExportControls();
+  progress.removeAttribute('value');
+  exportMessage(download ? 'Đang tải dữ liệu để tạo tệp…' : 'Đang tính tóm tắt…');
+  try {
+    if (!download) {
+      const summary = await summarizeExport(options, signal);
+      signal.throwIfAborted();
+      exportSummary = summary;
+      showExportSummary(summary);
+      exportMessage(!summary.count ? 'Không có dữ liệu trong khoảng đã chọn.'
+        : summary.without_recorded_at
+          ? fmt(summary.without_recorded_at) + ' bản ghi thiếu thời gian đo.'
+          : 'Dữ liệu đã sẵn sàng để tải.');
+      return;
+    }
+    const summary = exportSummary, file = createExportFile(options);
+    let count = 0;
+    progress.value = 0;
+    await readExportRows(options, summary, signal, page => {
+      file.add(page);
+      count += page.length;
+      progress.value = Math.min(1, count / summary.count);
+      exportMessage('Đã đọc ' + fmt(count) + ' / ' + fmt(summary.count) + ' bản ghi.');
+    });
+    signal.throwIfAborted();
+    if (!count) { exportMessage('Không có dữ liệu trong khoảng đã chọn.'); return; }
+    const url = URL.createObjectURL(file.finish()), link = document.createElement('a');
+    link.href = url;
+    link.download = 'iaq-' + (options.cloud ? 'cloud-' : 'thiet-bi-') + new Date().toISOString().slice(0, 10) + '.' + options.format;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    exportMessage('Đã tạo tệp gồm ' + fmt(count) + ' bản ghi.');
+  } catch (error) {
+    const network = error instanceof TypeError || error.name === 'TimeoutError';
+    const message = options.cloud
+      ? 'Không kết nối được Supabase. Kiểm tra Internet hoặc chọn bộ nhớ thiết bị.'
+      : 'Không kết nối được ESP32. Kiểm tra mạng Wi-Fi của thiết bị.';
+    exportMessage(signal.aborted ? 'Đã hủy.' : network ? message : error.message, !signal.aborted);
+  } finally {
+    exportController = null;
+    updateExportControls();
+  }
+}
+
+$('exportSource').addEventListener('change', resetExport);
+$('exportFormat').addEventListener('change', resetExport);
+$('exportColumns').addEventListener('change', resetExport);
+exportKeyInput.addEventListener('input', () => {
+  try {
+    if (exportKeyInput.value) sessionStorage.setItem(exportKeySlot, exportKeyInput.value);
+    else sessionStorage.removeItem(exportKeySlot);
+  } catch (_) {}
+  resetExport();
+});
+for (const id of ['exportFrom', 'exportTo']) {
+  $(id).addEventListener('input', () => {
+    exportPreset = null;
+    document.querySelectorAll('#exportPresets button').forEach(button => button.setAttribute('aria-pressed', 'false'));
+    resetExport();
+  });
+}
+$('exportPresets').addEventListener('click', event => {
+  const button = event.target.closest('[data-hours]');
+  if (button) setExportPreset(button.dataset.hours);
+});
+$('exportPreview').addEventListener('click', () => runExport(false));
+$('exportDownload').addEventListener('click', () => runExport(true));
+$('exportCancel').addEventListener('click', () => exportController?.abort());
+updateExportControls();
+
+if(demoMode&&exportDemo==='offline'){demoMode=false;window.fetch=async()=>{throw Error('demo offline')}}
+function updateClock(){const now=new Date();$('clock').textContent=[now.getHours(),now.getMinutes(),now.getSeconds()].map(v=>String(v).padStart(2,'0')).join(':')}updateClock();setInterval(updateClock,1000);
+refresh();loadHistory();setInterval(refresh,3000);setInterval(loadHistory,60000);setInterval(()=>{if(online&&lastSuccess){const seconds=Math.floor((Date.now()-lastSuccess)/1000);$("freshness").textContent=seconds?`Dữ liệu ${seconds} giây trước`:`Dữ liệu vừa cập nhật`}},1000);
+})();
+</script>
+</body>
+</html>
