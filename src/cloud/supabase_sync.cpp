@@ -65,7 +65,13 @@ constexpr unsigned segmentSize = 128;
 constexpr unsigned segmentCount = 8;
 constexpr unsigned minFreeHeap = 60 * 1024;
 constexpr unsigned minContiguousHeap = 32 * 1024;
-constexpr uint32_t segmentMagic = 0x51414931;
+constexpr uint32_t legacySegmentMagic = 0x51414931;
+constexpr uint32_t segmentMagic = 0x51414932;
+
+struct LegacyMeasurement {
+  SampleTime time;
+  Reading reading;
+};
 
 struct SegmentHeader {
   uint64_t destination;
@@ -77,6 +83,7 @@ struct Segment {
   uint32_t id;
   unsigned count, sent;
   bool sealed;
+  bool legacy;
 };
 
 Segment segments[segmentCount]{};
@@ -229,7 +236,8 @@ void collectSegments(uint64_t checkpoint) {
     SegmentHeader header{};
     const size_t size = file.size();
     const bool valid = size >= sizeof(header) && file.read(reinterpret_cast<uint8_t*>(&header),
-                       sizeof(header)) == sizeof(header) && header.magic == segmentMagic && header.id;
+                       sizeof(header)) == sizeof(header) && header.id &&
+                       (header.magic == segmentMagic || header.magic == legacySegmentMagic);
     file.close();
     if (!valid) {
       if (!LittleFS.remove(path)) segments[slot].sealed = true;
@@ -237,7 +245,9 @@ void collectSegments(uint64_t checkpoint) {
     }
     nextSegmentId = max(nextSegmentId, header.id);
     const size_t bytes = size - sizeof(header);
-    const unsigned count = min(static_cast<unsigned>(bytes / sizeof(Measurement)), segmentSize);
+    const bool legacy = header.magic == legacySegmentMagic;
+    const size_t recordSize = legacy ? sizeof(LegacyMeasurement) : sizeof(Measurement);
+    const unsigned count = min(static_cast<unsigned>(bytes / recordSize), segmentSize);
     const uint32_t checkpointId = static_cast<uint32_t>(checkpoint >> 32);
     const unsigned sent = header.id < checkpointId ? count :
       header.id == checkpointId ? min(static_cast<unsigned>(checkpoint), count) : 0;
@@ -246,7 +256,7 @@ void collectSegments(uint64_t checkpoint) {
       if (!LittleFS.remove(path)) segments[slot].sealed = true;
       continue;
     }
-    segments[slot] = {header.id, count, sent, bytes % sizeof(Measurement) != 0};
+    segments[slot] = {header.id, count, sent, legacy || bytes % recordSize != 0, legacy};
     pendingOnDisk.fetch_add(count - sent);
   }
 }
@@ -309,20 +319,30 @@ bool buildPayload(int slot, unsigned count, String& body) {
   char path[16];
   segmentPath(slot, path);
   File file = LittleFS.open(path, FILE_READ);
-  if (!file || !file.seek(sizeof(SegmentHeader) + segments[slot].sent * sizeof(Measurement))) {
+  const bool legacy = segments[slot].legacy;
+  const size_t recordSize = legacy ? sizeof(LegacyMeasurement) : sizeof(Measurement);
+  if (!file || !file.seek(sizeof(SegmentHeader) + segments[slot].sent * recordSize)) {
     lastError.store("queue_read_failed");
     return false;
   }
   char prefix[180];
   snprintf(prefix, sizeof(prefix), "{\"device_code\":\"%s\",\"ingest_key\":\"%s\",\"rows\":[",
            settings.device, settings.ingestKey);
-  if (!body.reserve(strlen(prefix) + count * 360 + 2) || !body.concat(prefix)) {
+  if (!body.reserve(strlen(prefix) + count * (legacy ? 360 : 500) + 2) || !body.concat(prefix)) {
     lastError.store("low_heap");
     return false;
   }
   for (unsigned i = 0; i < count; ++i) {
     Measurement sample{};
-    if (file.read(reinterpret_cast<uint8_t*>(&sample), sizeof(sample)) != sizeof(sample)) {
+    if (legacy) {
+      LegacyMeasurement old{};
+      if (file.read(reinterpret_cast<uint8_t*>(&old), sizeof(old)) != sizeof(old)) {
+        lastError.store("queue_read_failed");
+        return false;
+      }
+      sample.time = old.time;
+      sample.reading = old.reading;
+    } else if (file.read(reinterpret_cast<uint8_t*>(&sample), sizeof(sample)) != sizeof(sample)) {
       lastError.store("queue_read_failed");
       return false;
     }
@@ -337,7 +357,7 @@ bool buildPayload(int slot, unsigned count, String& body) {
     const int length = snprintf(row, sizeof(row),
         "%s{\"boot_id\":\"%s\",\"uptime_s\":%lu,\"recorded_at\":%s,\"time_source\":\"%s\","
         "\"aqi\":%s,\"pm1_0\":%s,\"pm2_5\":%s,\"pm10\":%s,\"temperature_c\":%s,"
-        "\"humidity_pct\":%s,\"co2_ppm\":%s,\"eco2_ppm\":%s,\"tvoc_ppb\":%s,\"co2_source\":\"%s\"}",
+        "\"humidity_pct\":%s,\"co2_ppm\":%s,\"eco2_ppm\":%s,\"tvoc_ppb\":%s,\"co2_source\":\"%s\"",
         i ? "," : "", boot, static_cast<unsigned long>(sample.time.uptime), recordedAt, source,
         values[0], values[1], values[2], values[3], values[4], values[5], values[6],
         values[7], values[8], co2Source);
@@ -345,6 +365,16 @@ bool buildPayload(int slot, unsigned count, String& body) {
       lastError.store("payload_failed");
       return false;
     }
+    if (!legacy) {
+      char code[2 * sizeof(sample.roomCode)], name[2 * sizeof(sample.roomName)];
+      sample.roomCode[sizeof(sample.roomCode) - 1] = '\0';
+      sample.roomName[sizeof(sample.roomName) - 1] = '\0';
+      copyJsonString(code, sizeof(code), sample.roomCode);
+      copyJsonString(name, sizeof(name), sample.roomName);
+      snprintf(row, sizeof(row), ",\"room_code\":\"%s\",\"room_name\":\"%s\"", code, name);
+      if (!body.concat(row)) return false;
+    }
+    if (!body.concat("}")) return false;
   }
   return body.concat("]}");
 }
@@ -449,7 +479,7 @@ bool sendBatch(Preferences& prefs, int slot) {
     char path[16];
     segmentPath(slot, path);
     const bool removed = LittleFS.remove(path);
-    segment = {0, 0, 0, !removed};
+    segment = {0, 0, 0, !removed, false};
   }
   return true;
 }
@@ -518,6 +548,21 @@ void run(void*) {
 }
 
 }  // namespace
+
+void copyJsonString(char* output, size_t outputSize, const char* input) {
+  if (!outputSize) return;
+  size_t pos = 0;
+  while (*input && pos + 1 < outputSize) {
+    const unsigned char c = *input++;
+    if (c < 0x20) continue;
+    if (c == '"' || c == '\\') {
+      if (pos + 2 >= outputSize) break;
+      output[pos++] = '\\';
+    }
+    output[pos++] = static_cast<char>(c);
+  }
+  output[pos] = '\0';
+}
 
 void begin(WiFiManager& manager, bool filesystemMounted) {
   chipId = ESP.getEfuseMac();
@@ -618,6 +663,8 @@ String statusJson(bool includePublicConfig) {
   if (includePublicConfig) {
     json += String(",\"url\":\"") + settings.url + "\",\"anon_key\":\"" + settings.publicKey +
             "\",\"device_code\":\"" + settings.device + "\"";
+    if (strncmp(settings.publicKey, "sb_publishable_", 15) == 0)
+      json += String(",\"publishable_key\":\"") + settings.publicKey + "\"";
   }
   json += '}';
   return json;

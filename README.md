@@ -6,10 +6,10 @@ Firmware giám sát chất lượng không khí dùng ESP32, cảm biến PMS700
 
 - Đọc bụi mịn từ PMS7003, CO₂/nhiệt độ/độ ẩm từ SCD41 và eCO₂/TVOC từ CCS811.
 - Tính AQI từ PM2.5 và hiển thị trạng thái cảm biến, cảnh báo trên TFT và dashboard web.
-- Dashboard có bốn tab Tổng quan, Lịch sử, Thiết bị và Xuất dữ liệu. Giao diện hỗ trợ chế độ sáng/tối, đồng hồ, biểu đồ và dữ liệu demo.
+- Dashboard có bốn tab Tổng quan, Giám sát, Xu hướng và Thiết bị. Giao diện hỗ trợ chế độ sáng/tối, đồng hồ, biểu đồ và dữ liệu demo.
 - Kết nối Wi-Fi ở chế độ AP + STA; cấu hình mạng qua WiFiManager.
 - Lưu tối đa 10.080 mẫu lịch sử, lấy mẫu mỗi 60 giây (xấp xỉ 7 ngày), theo dạng vòng trên LittleFS.
-- Xuất CSV, SQL INSERT hoặc JSON từ bộ nhớ thiết bị hoặc Supabase.
+- Tab Xu hướng tự tải thống kê theo phòng, không cần nhập khóa. Cloud giữ 7 ngày và tự dọn dữ liệu cũ.
 - OTA qua ElegantOTA khi web server đang chạy.
 
 Khi SCD41 không khả dụng, firmware có thể đánh dấu CO₂ ước tính từ CCS811 là dữ liệu demo. Giá trị này không phải phép đo CO₂ trực tiếp.
@@ -24,6 +24,7 @@ Khi SCD41 không khả dụng, firmware có thể đánh dấu CO₂ ước tín
 | I²C SCL | 22 | Bus chung SCD41 và CCS811 |
 | LED báo lỗi | 2 | `ERROR_LED` |
 | Nút cấu hình | 25 | Giữ khoảng 5 giây để mở WiFiManager |
+| Nút khởi động lại | 33 | Nút thường hở nối GPIO33 với GND khi nhấn |
 | Buzzer | 26 | `BUZZER_PIN` |
 | ST7789 SCLK / MOSI | 18 / 23 | SPI; không dùng chung bus I²C cảm biến |
 | ST7789 RESET / DC / CS | 15 / 27 / 5 | Màn hình 240 × 240 |
@@ -31,6 +32,12 @@ Khi SCD41 không khả dụng, firmware có thể đánh dấu CO₂ ước tín
 SCD41 có địa chỉ I²C `0x62`; CCS811 thường dùng `0x5A` hoặc `0x5B`. Firmware quét bus lúc khởi động, khởi tạo cảm biến tìm thấy và thử khởi tạo lại SCD41 nếu cảm biến chưa sẵn sàng. Nối chung GND và kiểm tra sơ đồ chân theo đúng module thực tế.
 
 Các chân được định nghĩa tại [src/config/hardware.h](src/config/hardware.h).
+
+Nhấn nút GPIO33 để khởi động lại ESP32. Nút dùng pull-up nội và chỉ nhận lần nhấn tiếp theo sau khi đã nhả. Trong lúc cập nhật OTA, nút tạm khóa.
+
+Còi thụ động MH-FMD nối chân I/O với GPIO26 và dùng chung GND với ESP32. Firmware phát PWM 2.500 Hz và giữ chân I/O ở mức HIGH khi im lặng, theo kiểu kích mức thấp của mô-đun. Còi kêu 3 tiếng khi SCD41 đo CO₂ vượt 3.000 ppm và lặp mỗi 13 giây nếu vẫn vượt ngưỡng. Có thể chỉnh ngưỡng, loại còi và mức kích trong `src/config/hardware.h`.
+
+Để thử còi, gửi `b` trong Serial Monitor ở 115200 baud. Còi phát một tiếng ngắn và Serial hiện `[Buzzer] Manual test`. Khi vượt ngưỡng từ số đo SCD41 hợp lệ, Serial hiện `[Buzzer] CO2 alarm` và tab Giám sát hiện trạng thái cảnh báo ở cuối biểu đồ.
 
 ## Wi-Fi và truy cập giao diện
 
@@ -44,11 +51,13 @@ Thông tin Wi-Fi, mã phòng và tên phòng được lưu bằng Preferences. T
 
 ## Cấu hình Supabase
 
-1. Áp dụng migration và đăng ký thiết bị theo [hướng dẫn Supabase](supabase/README.md).
+1. Áp dụng [migration thống kê, phòng và lưu giữ](supabase/migrations/20261126000000_stats_rooms_retention.sql) sau migration gốc và bật `pg_cron` theo [hướng dẫn Supabase](supabase/README.md). Giữ thiết bị đã đăng ký.
 2. Giữ nút GPIO25 khoảng 5 giây để mở WiFiManager. Trong mục Wi-Fi, điền URL HTTPS của dự án, khóa công khai Supabase (publishable hoặc legacy anon), mã thiết bị và khóa gửi riêng của thiết bị. Để trống ô khóa khi muốn giữ giá trị đã lưu. Nếu đổi URL hoặc mã thiết bị, dùng khóa công khai và khóa gửi của đích mới.
 3. Lưu cấu hình và đợi thiết bị khởi động lại. Kiểm tra `cloud` trong `/api/status` sau khi thiết bị kết nối Wi-Fi, đồng bộ NTP và lưu mẫu tiếp theo.
 
-Có thể sao chép [secrets.example.h](src/config/secrets.example.h) thành `src/config/secrets.h` để đặt mặc định URL, khóa công khai, mã thiết bị và CA riêng nếu cần. Khóa gửi được nhập khi cấu hình thiết bị và lưu trong Preferences. Khóa xuất được nhập ở tab Xuất dữ liệu và lưu trong `sessionStorage` của tab. Chỉ dùng khóa Supabase công khai trong cấu hình ESP32. Giữ các khóa `service_role`, `sb_secret_…` và thông tin kết nối database trên hệ thống quản trị riêng.
+Có thể sao chép [secrets.example.h](src/config/secrets.example.h) thành `src/config/secrets.h` để đặt mặc định URL, khóa công khai, mã thiết bị và CA riêng nếu cần. Khóa gửi được nhập khi cấu hình thiết bị và lưu trong Preferences. Tab Xu hướng dùng khóa công khai từ `/api/info` và chỉ đọc số liệu tổng hợp khi `devices.public_stats` bật.
+
+Để chuyển phòng, nhập mã và tên phòng mới trong WiFiManager. Khi Cloud nhận mẫu của mã mới, phòng cũ được đánh dấu đã kết thúc và vẫn xem được khi còn mẫu trong thời hạn lưu. Nếu chưa cấu hình mã phòng, Cloud dùng mã `default`.
 
 WiFiManager và dashboard cục bộ dùng HTTP. Chỉ nhập khóa khi kết nối thiết bị qua mạng tin cậy. Bảo vệ quyền truy cập vật lý vào ESP32 vì người có quyền đọc flash có thể đọc Preferences nếu flash encryption chưa được bật.
 
@@ -60,14 +69,15 @@ Tác vụ đợi NTP trước khi mở TLS, gửi tối đa 20 mẫu mỗi lô v
 
 | Endpoint | Nội dung |
 | --- | --- |
-| `GET /api/status` | Số đo hiện tại, trạng thái cảm biến, `uptime_s`, `age_ms`, nguồn CO₂ và trạng thái `cloud` |
+| `GET /api/status` | Số đo hiện tại, trạng thái cảm biến, `uptime_s`, `age_ms`, nguồn CO₂, trạng thái còi `buzzer` và trạng thái `cloud` |
+| `GET /api/live-history` | Mẫu Giám sát trong 50 phút từ RAM. Trả mã lần khởi động `boot`, `uptime_ms` và các hàng `[uptime_ms, AQI, PM2.5, PM1.0, PM10, CO₂, TVOC, nhiệt độ × 10, độ ẩm × 10]`. Dùng `?boot=…&after=…` để lấy mẫu mới hơn mốc uptime cuối. |
 | `GET /api/history?limit=120` | Các mẫu lịch sử cũ nhất đến mới nhất trong kết quả; giới hạn API từ 1 đến 240 mẫu |
-| `GET /api/info` | Firmware, IP, trạng thái Wi-Fi, RSSI, heap, số mẫu lịch sử và `cloud` kèm `url`, `anon_key` công khai, `device_code` |
+| `GET /api/info` | Firmware, IP, trạng thái Wi-Fi, RSSI, heap, số mẫu lịch sử, `room_code`, `room_name` và `cloud` kèm `url`, `anon_key` công khai, `device_code`, và `publishable_key` nếu đã cấu hình loại khóa đó |
 | `GET /api/export.csv?from=&to=` | CSV UTF-8 có BOM, đọc tuần tự từ LittleFS. Cận dưới bao gồm, cận trên loại trừ. Nhận Unix giây, `YYYY-MM-DD` (UTC) hoặc `YYYY-MM-DDTHH:MM:SSZ`. Bỏ trống hai cận để gồm mẫu thiếu giờ đo. |
 
 Đối tượng `cloud` có `enabled`, `last_success_age_s`, `pending`, `dropped` và `last_error`. `last_success_age_s` là `null` cho đến lần gửi thành công đầu tiên của lần khởi động hiện tại.
 
-Ring lịch sử giữ nguyên cấu trúc lưu uptime. Tệp thời gian riêng ghi nhận mã lần khởi động và thời gian UTC của các mẫu mới. Tab Xuất dữ liệu đánh dấu `ntp` khi đã có giờ đo và `estimated` khi ước tính được mẫu cùng lần khởi động. Mẫu thiếu giờ xuất dưới dạng `unknown` ở thiết bị hoặc `received` trên Cloud. Trên Cloud, giờ máy chủ nhận được dùng cho lọc và tóm tắt khi thiếu giờ đo. Cột `recorded_at` vẫn để trống với những mẫu này.
+Ring lịch sử giữ nguyên cấu trúc lưu uptime. Tệp thời gian riêng ghi nhận mã lần khởi động và giờ UTC cho API xuất CSV cục bộ. Trên Cloud, thống kê dùng giờ máy chủ nhận mẫu khi thiếu `recorded_at`.
 
 ## Giao diện web
 
@@ -75,8 +85,8 @@ Ring lịch sử giữ nguyên cấu trúc lưu uptime. Tệp thời gian riêng
 - Khi chạy `pio run`, [tools/embed_web.py](tools/embed_web.py) nén trang thành gzip và sinh `src/network/web_assets.h`. Không sửa trực tiếp file sinh này; file được liệt kê trong `.gitignore`.
 - Mở `http://192.168.4.1/?demo` để xem dashboard với dữ liệu demo trên trình duyệt, không cần cảm biến gửi số đo thật.
 - Một số trạng thái demo: `?demo=loading`, `?demo=offline`, `?demo=history-empty`, `?demo=history-error`, `?demo=null`.
-- Mở `/#xuat-du-lieu` trên thiết bị hoặc `/?demo#xuat-du-lieu` để xem tab xuất. Chọn nguồn, khoảng thời gian theo giờ Việt Nam, cột và định dạng. Chọn **Xem tóm tắt** rồi **Tải tệp**. Cloud phân trang theo ID và có thể hủy tác vụ đang chạy. Nếu AP của thiết bị không có Internet, chọn bộ nhớ thiết bị.
-- Tệp SQL tạo bảng trung gian `iaq_export` rồi chèn các cột đã chọn. Tệp CSV dùng BOM UTF-8 và có cột giờ Việt Nam dạng ISO 8601 với múi giờ `+07:00`.
+- Mở `/?demo#xu-huong` để xem thống kê demo của hai phòng. Nếu Cloud không truy cập được, tab dùng tối đa 240 mẫu cục bộ với giờ ước tính từ uptime. Lịch sử cục bộ không phân theo phòng.
+- Tab Giám sát có một biểu đồ cho mỗi thông số. ESP32 giữ mẫu 50 phút gần nhất trong RAM, lấy mẫu mỗi 5 giây kể cả khi web đóng hoặc Wi‑Fi ngắt. Biểu đồ nạp lại mẫu khi mở web và ghi giờ Việt Nam trên trục thời gian. Bộ đệm bắt đầu lại sau khi ESP32 khởi động lại. `/?demo=alarm#giam-sat` mô phỏng trạng thái CO₂ vượt ngưỡng.
 
 ## Build, nạp firmware và mở Serial Monitor
 

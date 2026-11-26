@@ -2,15 +2,57 @@
 
 ## Cài đặt database
 
-Áp dụng [migration IAQ](migrations/20261125000000_iaq_measurements.sql) bằng Supabase CLI, hoặc chạy nội dung migration trong SQL Editor với vai trò quản trị database. Migration sử dụng `pgcrypto` trong schema `extensions`. Thực hiện trên dự án có Data API bật và expose schema `public`. [Tài liệu Data API của Supabase](https://supabase.com/docs/guides/api/creating-routes)
+Với dự án đang chạy, giữ thiết bị đã đăng ký và áp dụng
+[migration thống kê, phòng và lưu giữ](migrations/20261126000000_stats_rooms_retention.sql).
+Với dự án mới, áp dụng [migration gốc](migrations/20261125000000_iaq_measurements.sql) trước,
+rồi đăng ký thiết bị. Chạy migration bằng Supabase CLI hoặc SQL Editor với vai trò quản trị.
+Bật Data API cho schema `public`.
 
-Migration bật RLS và thu hồi quyền trực tiếp của `anon` và `authenticated` trên hai bảng và các sequence. `anon` chỉ được gọi ba RPC IAQ, mỗi RPC kiểm tra khóa đúng loại cho thiết bị. Chọn khóa **publishable** hoặc **legacy anon** ở mục API Keys. Gửi khóa publishable bằng header `apikey`. Với legacy anon, gửi thêm `Authorization: Bearer <anon-key>`. [Tài liệu khóa API của Supabase](https://supabase.com/docs/guides/getting-started/api-keys)
+Bật `pg_cron` qua Database → Extensions. Nếu extension chưa bật khi chạy migration,
+sẽ có NOTICE và không tạo lịch. Sau khi bật, chạy lại SQL của migration mới để đăng ký job.
+Job `iaq-measurements-retention-7d` chạy lúc 20:00 UTC mỗi ngày trên cấu hình UTC mặc định.
+Nếu đã đổi `cron.timezone`, dùng múi giờ cố định (không đổi theo mùa) để lịch khớp UTC quanh năm.
+Cũng có cơ chế dọn dự phòng ở khoảng 1% lượt ghi thành công.
+Job xóa theo `received_at` và xóa phòng đã kết thúc khi phòng hết mẫu.
+Các RPC loại mẫu ngoài thời hạn ngay cả trước khi job dọn.
+[Xem cấu hình múi giờ và lịch của pg_cron](https://github.com/citusdata/pg_cron#setting-up-pg_cron).
 
-## Đăng ký thiết bị
+```sql
+select jobid, schedule, active from cron.job
+where jobname = 'iaq-measurements-retention-7d';
+```
 
-Trên máy quản trị, tạo hai khóa ngẫu nhiên độc lập và lưu trong trình quản lý mật khẩu. Khóa nhận từ 32 đến 64 ký tự trong tập `A–Z`, `a–z`, `0–9`, `_`, `-`. Ví dụ, chạy `openssl rand -hex 32` hai lần. Chỉ chuyển khóa gửi cho người cấu hình thiết bị và khóa xuất cho người cần tải dữ liệu.
+## Quyền đọc thống kê
 
-Chạy câu lệnh sau qua client PostgreSQL hỗ trợ truyền tham số. Truyền bí mật từ trình quản lý mật khẩu vào `$3` và `$4` tại thời điểm chạy. Giữ bí mật ngoài lịch sử câu lệnh và bản sao SQL.
+Mặc định `public_stats = true`. Người có URL, khóa công khai và mã thiết bị có thể
+xem tên phòng và số liệu tổng hợp. Để khóa thống kê của một thiết bị:
+
+```sql
+update public.devices set public_stats = false where device_code = '...';
+```
+
+Kiểm tra quyền của `anon`. Ba cột đầu và hai cột cuối phải là `false`.
+Bốn cột RPC ở giữa phải là `true`.
+
+```sql
+select
+  has_table_privilege('anon', 'public.devices', 'select') as read_devices,
+  has_table_privilege('anon', 'public.measurements', 'select') as read_measurements,
+  has_table_privilege('anon', 'public.rooms', 'select') as read_rooms,
+  has_function_privilege('anon', 'public.ingest_measurements(text,text,jsonb)', 'execute') as ingest,
+  has_function_privilege('anon', 'public.list_rooms(text)', 'execute') as list_rooms,
+  has_function_privilege('anon', 'public.stats_series(text,bigint,text,timestamptz,timestamptz,text)', 'execute') as stats_series,
+  has_function_privilege('anon', 'public.stats_summary(text,bigint,text,timestamptz,timestamptz)', 'execute') as stats_summary,
+  has_function_privilege('anon', 'public.export_measurements(text,text,timestamptz,timestamptz,bigint,integer)', 'execute')
+    or has_function_privilege('anon', 'public.export_summary(text,text,timestamptz,timestamptz)', 'execute') as export,
+  has_function_privilege('anon', 'public.purge_old_data()', 'execute') as purge;
+```
+
+## Đăng ký thiết bị mới
+
+Tạo hai khóa ngẫu nhiên độc lập từ 32 đến 64 ký tự trong tập `A–Z`, `a–z`, `0–9`,
+`_`, `-` (ví dụ `openssl rand -hex 32` hai lần). Schema gốc vẫn yêu cầu cả hai hash.
+Cấp khóa gửi cho ESP32. Truyền các giá trị bằng tham số bind từ client PostgreSQL:
 
 ```sql
 insert into public.devices (device_code, room_name, ingest_key_hash, export_key_hash)
@@ -18,24 +60,28 @@ values ($1, $2, extensions.crypt($3, extensions.gen_salt('bf', 10)),
                extensions.crypt($4, extensions.gen_salt('bf', 10)));
 ```
 
-`$1` là mã thiết bị 1–64 ký tự với cùng tập ký tự như khóa. `$2` là tên phòng. Khi xoay khóa cho thiết bị, cập nhật cột hash tương ứng với bcrypt salt mới và cấp lại khóa cho đúng người dùng hoặc thiết bị.
-
 ## Hợp đồng RPC
 
-Gửi `POST` với `Content-Type: application/json` tới `/rest/v1/rpc/<tên>`.
+Gửi `POST` JSON tới `/rest/v1/rpc/<tên>` với khóa công khai trong header `apikey`.
+Nếu dùng legacy anon JWT, thêm `Authorization: Bearer <anon-key>`.
 
 | RPC | Tham số | Kết quả |
 | --- | --- | --- |
-| `ingest_measurements` | `device_code`, `ingest_key`, `rows` (mảng từ 0 đến 50 mẫu) | Số mẫu mới được chèn. Gửi lại cùng `device_id`, `boot_id`, `uptime_s` sẽ không tạo thêm bản ghi. |
-| `export_summary` | `device_code`, `export_key`, `from`, `to` | `count`, `first_at`, `last_at`, `without_recorded_at`, `last_id`. |
-| `export_measurements` | `device_code`, `export_key`, `from`, `to`, `after_id`, `limit` | Mảng JSON tăng dần theo `id`. Dùng `after_id = 0` ở trang đầu. Trang sau dùng ID cuối trang trước. `limit` tối đa 5.000. |
+| `ingest_measurements` | `device_code`, `ingest_key`, `rows` (tối đa 50 mẫu) | Số mẫu mới. Cặp `boot_id`, `uptime_s` trùng trong cùng thiết bị được bỏ qua. |
+| `list_rooms` | `device_code` | Phòng đang hoạt động và phòng đã kết thúc còn mẫu trong thời hạn lưu. |
+| `stats_series` | `device_code`, `room_id`, `metric`, `from`, `to`, `bucket` | Tối đa 200 điểm `{t, avg, min, max, n}`. |
+| `stats_summary` | Như trên, bỏ `bucket` | Thống kê, giờ cực trị, độ phủ, tỷ lệ vượt ngưỡng, số mẫu thiếu giờ đo và so sánh kỳ trước. |
 
-Giá trị `from` bao gồm cận dưới và `to` loại trừ cận trên. Gửi `null` cho cận mở. Các RPC xuất lọc theo `coalesce(recorded_at, received_at)`. Khóa sai hoặc mã thiết bị không tồn tại trả SQLSTATE `42501`. ID và con trỏ xuất ở dạng chuỗi thập phân để trình duyệt giữ chính xác giá trị `bigint`.
+Mẫu có mã phòng mới đóng phòng hiện tại và mở một phòng mới. Nếu thiếu metadata,
+RPC dùng phòng hiện tại hoặc tạo phòng `default` theo tên đã đăng ký.
+Khi đọc, `room_id = null` chọn phòng hiện tại. Cận dưới bao gồm, cận trên loại trừ.
+Mẫu dùng `recorded_at` khi có, dùng `received_at` khi thiếu. Chỉ CO₂ từ cảm biến
+được tính. Tỷ lệ vượt ngưỡng tính trên các mẫu hợp lệ. Độ phủ so với một mẫu/phút.
+`bucket` nhận `5min`, `15min`, `hour` hoặc `day` theo giờ Asia/Ho_Chi_Minh.
+Nếu đã cài bản migration cũ, chạy lại migration thống kê để hỗ trợ nhóm 5 và 15 phút.
+Ba RPC thống kê khai báo `statement_timeout = '3s'`. Data API dùng thiết lập này
+khi PostgREST áp dụng cấu hình của hàm cho giao dịch.
+[Tài liệu PostgREST](https://docs.postgrest.org/en/stable/references/transactions.html#hoisted-function-settings).
 
-`recorded_at` lưu thời gian UTC khi có NTP hoặc ước tính được trong cùng lần khởi động. `received_at` do database tạo. Nếu `recorded_at` là `null`, database đặt `time_source = 'received'` và giữ trống thời điểm đo.
-
-Database giữ dữ liệu vô thời hạn mặc định. Migration có ví dụ `pg_cron` dạng comment nếu dự án cần chính sách lưu giữ riêng.
-
-## Nghiệm thu SQL
-
-Chạy [measurements.sql](tests/measurements.sql) bằng vai trò quản trị sau migration. Script tạo một thiết bị thử, chuyển sang `anon`, kiểm tra khóa sai, quyền đọc trực tiếp, chống trùng, giới hạn lô và trang xuất, phân trang và lọc thời gian. Transaction rollback dữ liệu thử nghiệm.
+Script [measurements.sql](tests/measurements.sql) kiểm tra hợp đồng RPC xuất của
+migration gốc, trước khi quyền xuất của `anon` bị thu hồi.

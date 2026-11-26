@@ -8,6 +8,7 @@
 #include <WiFiManager.h>
 #include <Preferences.h>
 #include <SensirionI2cScd4x.h> 
+#include <atomic>
 #include <cstring>
 
 // Thư viện mạng phục vụ Web Server & OTA nâng cao
@@ -38,6 +39,10 @@ const uint32_t historyIntervalMs = 60000;
 Preferences prefs;
 char roomId[6] = "";
 char roomName[50] = "";
+// The portal restarts the device after saving. Keep this boot's sampling room
+// fixed until then, including any sample taken while the save is in progress.
+char sampleRoomCode[8] = "default";
+char sampleRoomName[50] = "";
 
 SensirionI2cScd4x scd4x;
 Adafruit_CCS811 ccs;
@@ -447,7 +452,112 @@ uint8_t pmsBuffer[32];
 
 SemaphoreHandle_t xMutex = NULL; TaskHandle_t xTaskTFTHandle = NULL; TaskHandle_t portalTaskHandle = NULL;
 
-unsigned long lastBuzzerToggle = 0; bool buzzerState = false; unsigned long bootTime = 0;
+constexpr uint32_t liveIntervalMs = 5000;
+constexpr uint32_t liveWindowMs = 50 * 60 * 1000;
+constexpr unsigned liveCapacity = liveWindowMs / liveIntervalMs + 1;
+struct LiveSample {
+  uint32_t uptimeMs;
+  uint16_t aqi, pm25, pm1, pm10, co2, tvoc, humidity10;
+  int16_t temperature10;
+  uint8_t flags;
+};
+static LiveSample liveHistory[liveCapacity];
+static unsigned liveNext = 0, liveCount = 0;
+
+static void recordLiveSample() {
+  static uint32_t lastSample = 0;
+  const uint32_t now = millis();
+  if (now - lastSample < liveIntervalMs ||
+      xSemaphoreTake(xMutex, pdMS_TO_TICKS(10)) != pdTRUE) return;
+
+  const uint8_t flags = (shared.sh_pmsStatus ? SupabaseSync::Pms : 0) |
+      (shared.sh_scdStatus ? SupabaseSync::Scd : 0) |
+      (shared.sh_ccsStatus ? SupabaseSync::Ccs : 0) |
+      (shared.sh_envStatus ? SupabaseSync::Environment : 0) |
+      (shared.sh_co2Estimated ? SupabaseSync::EstimatedCo2 : 0);
+  liveHistory[liveNext] = {now, uint16_t(shared.sh_aqi), shared.sh_pm25,
+      uint16_t(shared.sh_pm1), shared.sh_pm10, uint16_t(shared.sh_co2),
+      uint16_t(shared.sh_tvoc), uint16_t(lroundf(shared.sh_hum * 10.0f)),
+      int16_t(lroundf(shared.sh_temp * 10.0f)), flags};
+  liveNext = (liveNext + 1) % liveCapacity;
+  if (liveCount < liveCapacity) ++liveCount;
+  lastSample = now;
+  xSemaphoreGive(xMutex);
+}
+
+static void sendLiveHistory() {
+  char boot[31];
+  SupabaseSync::formatBootId(SupabaseSync::captureTime(0).bootId, boot);
+  const long cursor = server.arg("boot") == boot ? server.arg("after").toInt() : 0;
+  if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+    server.send(503, "application/json", "{\"error\":\"busy\"}");
+    return;
+  }
+  const uint32_t now = millis();
+  const unsigned next = liveNext;
+  unsigned count = liveCount;
+  xSemaphoreGive(xMutex);
+
+  const bool incremental = cursor > 0 && uint32_t(cursor) <= now &&
+      now - uint32_t(cursor) <= liveWindowMs;
+  if (incremental) {
+    const unsigned possibleNew = (now - uint32_t(cursor)) / liveIntervalMs + 1;
+    count = min(count, possibleNew);
+  }
+  const unsigned first = (next + liveCapacity - count) % liveCapacity;
+  char chunk[1024];
+  size_t used = snprintf(chunk, sizeof(chunk), "{\"boot\":\"%s\",\"uptime_ms\":%lu,\"samples\":[",
+                        boot, (unsigned long)now);
+  bool comma = false;
+  server.sendHeader("Cache-Control", "no-store");
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, "application/json", "");
+
+  for (unsigned i = 0; i < count; ++i) {
+    if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(20)) != pdTRUE) {
+      server.client().stop();
+      return;
+    }
+    const LiveSample sample = liveHistory[(first + i) % liveCapacity];
+    xSemaphoreGive(xMutex);
+    // A slot overwritten after the snapshot has a future uptime and is also skipped.
+    if (now - sample.uptimeMs > liveWindowMs ||
+        (incremental && sample.uptimeMs <= uint32_t(cursor))) continue;
+
+    const int readings[] = {sample.aqi, sample.pm25, sample.pm1, sample.pm10,
+        sample.co2, sample.tvoc, sample.temperature10, sample.humidity10};
+    constexpr uint8_t masks[] = {SupabaseSync::Pms, SupabaseSync::Pms, SupabaseSync::Pms,
+        SupabaseSync::Pms, SupabaseSync::Scd | SupabaseSync::EstimatedCo2,
+        SupabaseSync::Ccs, SupabaseSync::Environment, SupabaseSync::Environment};
+    char values[8][8];
+    for (unsigned metric = 0; metric < 8; ++metric) {
+      if (sample.flags & masks[metric]) snprintf(values[metric], sizeof(values[metric]), "%d", readings[metric]);
+      else strcpy(values[metric], "null");
+    }
+    char row[96];
+    const size_t length = snprintf(row, sizeof(row), "%s[%lu,%s,%s,%s,%s,%s,%s,%s,%s]",
+        comma ? "," : "", (unsigned long)sample.uptimeMs, values[0], values[1], values[2],
+        values[3], values[4], values[5], values[6], values[7]);
+    if (length >= sizeof(row)) {
+      server.client().stop();
+      return;
+    }
+    if (used + length > sizeof(chunk)) {
+      if (!server.client().connected()) return;
+      server.sendContent(chunk, used);
+      used = 0;
+      delay(1);
+    }
+    memcpy(chunk + used, row, length);
+    used += length;
+    comma = true;
+  }
+  server.sendContent(chunk, used);
+  server.sendContent("]}");
+  server.sendContent("");
+}
+
+unsigned long bootTime = 0;
 unsigned long lastButtonChange = 0; bool lastButtonState = HIGH; bool stableButtonState = HIGH; unsigned long pressStart = 0; bool buttonHolding = false;
 
 bool isOtaRunning() {
@@ -487,35 +597,96 @@ uint16_t getAQIColor(int val) {
   if (val <= 300) return 0x89ED;  return 0x7804;
 }
 
-void checkAlertsNonBlocking(int aqi, float pm25, int co2, float temp, bool isPortalActive,
-                            bool pmsOk, bool co2Available, bool envOk) {
-  static unsigned long cycleStart = 0;
-  static bool lastCritical = false;
-  if (isPortalActive || isOtaRunning()) {
-    digitalWrite(BUZZER_PIN, LOW);
-    lastCritical = false;
-    return;
+enum class BuzzerState : uint8_t { Error, WaitingSensor, Idle, Alarm, Test, Paused };
+static std::atomic<BuzzerState> buzzerState{BuzzerState::Error};
+
+static const char* buzzerStateName() {
+  switch (buzzerState.load()) {
+    case BuzzerState::WaitingSensor: return "waiting_sensor";
+    case BuzzerState::Idle: return "idle";
+    case BuzzerState::Alarm: return "alarm";
+    case BuzzerState::Test: return "test";
+    case BuzzerState::Paused: return "paused";
+    default: return "output_error";
   }
-  bool isCritical = (pmsOk && ((aqi > 150) || (pm25 > 65))) ||
-                    (co2Available && (co2 > 1500)) || (envOk && (temp > 38.0));
-  if (isCritical){
-        unsigned long currentMillis = millis();
-        if (!lastCritical) {
-            cycleStart = currentMillis; lastCritical = true;
-        } if (currentMillis - cycleStart > 13000) {
-            cycleStart = currentMillis;
-        }
-        unsigned long t = currentMillis - cycleStart;
-        if ((t < 300) || (t > 600 && t < 900) || (t > 1200 && t < 1500)) {
-            digitalWrite(BUZZER_PIN, HIGH);
-        } else {
-            digitalWrite(BUZZER_PIN, LOW);
-        }
-    } else {
-      digitalWrite(BUZZER_PIN, LOW);
-      buzzerState = false;
-      lastCritical = false;
+}
+
+static bool setBuzzer(bool sounding) {
+  static bool outputOn = false;
+  if (sounding == outputOn) return true;
+#if BUZZER_PASSIVE
+  // Inverted output leaves the MH-FMD input HIGH at zero duty.
+  if (!ledcWrite(BUZZER_PIN, sounding ? 128 : 0)) return false;
+#else
+  digitalWrite(BUZZER_PIN, (sounding != BUZZER_ACTIVE_LOW) ? HIGH : LOW);
+#endif
+  outputOn = sounding;
+  return true;
+}
+
+static bool setupBuzzer() {
+  const uint8_t idleLevel = BUZZER_ACTIVE_LOW ? HIGH : LOW;
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, idleLevel);
+#if BUZZER_PASSIVE
+  if (!ledcAttach(BUZZER_PIN, BUZZER_FREQUENCY_HZ, 8)) return false;
+  if (!ledcOutputInvert(BUZZER_PIN, BUZZER_ACTIVE_LOW) || !ledcWrite(BUZZER_PIN, 0)) {
+    ledcDetach(BUZZER_PIN);
+    pinMode(BUZZER_PIN, OUTPUT);
+    digitalWrite(BUZZER_PIN, idleLevel);
+    return false;
+  }
+#endif
+  return true;
+}
+
+static void TaskBuzzer(void*) {
+  constexpr uint32_t beepMs = 300;
+  constexpr uint32_t repeatMs = 13000;
+  constexpr uint32_t sensorTimeoutMs = 15000;
+  uint32_t cycleStart = 0, testStart = 0, lastReading = 0;
+  int co2 = 0;
+  bool sensorOk = false, otaRunning = false, testing = false, alarming = false;
+  Serial.printf("[Buzzer] GPIO%d ready, CO2 > %d ppm. Send b to test.\n",
+                BUZZER_PIN, BUZZER_CO2_THRESHOLD_PPM);
+  while (true) {
+    if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(10)) == pdTRUE) {
+      co2 = shared.sh_co2;
+      sensorOk = shared.sh_scdStatus;
+      lastReading = shared.lastScdSuccessMs;
+      otaRunning = shared.sh_otaRunning;
+      xSemaphoreGive(xMutex);
     }
+    const uint32_t now = millis();
+    const bool fresh = sensorOk && now - lastReading <= sensorTimeoutMs;
+    const int command = Serial.read();
+    if (!otaRunning && (command == 'b' || command == 'B')) {
+      testStart = now;
+      testing = true;
+      Serial.println("[Buzzer] Manual test");
+    }
+    if (otaRunning || (testing && now - testStart >= beepMs)) testing = false;
+
+    const bool critical = !otaRunning && fresh && co2 > BUZZER_CO2_THRESHOLD_PPM;
+    if (critical && !alarming) {
+      cycleStart = now;
+      Serial.printf("[Buzzer] CO2 alarm: %d ppm\n", co2);
+    }
+    alarming = critical;
+    const uint32_t phase = (now - cycleStart) % repeatMs;
+    const bool sound = testing || (critical && phase < 5 * beepMs && (phase / beepMs) % 2 == 0);
+    BuzzerState state = BuzzerState::WaitingSensor;
+    if (otaRunning) state = BuzzerState::Paused;
+    else if (testing) state = BuzzerState::Test;
+    else if (critical) state = BuzzerState::Alarm;
+    else if (fresh) state = BuzzerState::Idle;
+    if (!setBuzzer(sound)) {
+      if (buzzerState.load() != BuzzerState::Error) Serial.println("[Buzzer] Output write failed");
+      state = BuzzerState::Error;
+    }
+    buzzerState.store(state);
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
 }
 
 bool readPMS() {
@@ -644,26 +815,10 @@ void saveWifiCallback(){
 void onOTAStart() {
   SupabaseSync::setOtaActive(true);
   setOtaRunning(true);
-  digitalWrite(BUZZER_PIN, LOW);
 }
 void onOTAEnd(bool success) {
   setOtaRunning(false);
   if (!success) SupabaseSync::setOtaActive(false);
-}
-
-void copyJsonString(char* output, size_t outputSize, const char* input) {
-  if (outputSize == 0) return;
-  size_t writeIndex = 0;
-  for (size_t readIndex = 0; input[readIndex] != '\0' && writeIndex + 1 < outputSize; readIndex++) {
-    char current = input[readIndex];
-    if ((current == '"' || current == '\\') && writeIndex + 2 < outputSize) {
-      output[writeIndex++] = '\\';
-    }
-    if (current >= 0x20) {
-      output[writeIndex++] = current;
-    }
-  }
-  output[writeIndex] = '\0';
 }
 
 // ====================== PORTAL CONFIG TASK (ĐƯỢC GỌI KHI NHẤN GIỮ NÚT) ======================
@@ -673,8 +828,7 @@ void PortalTask(void *pvParameters) {
     shared.sh_portalRunning = true; 
     xSemaphoreGive(xMutex); 
   }
-  digitalWrite(BUZZER_PIN, LOW); 
-  
+
   // Tắt hoàn toàn Web Server nội bộ để giải phóng bộ nhớ và tránh lỗi tranh chấp cổng mạng (Port 80)
   server.stop(); 
   isServerRunning = false;
@@ -775,7 +929,8 @@ input:focus, select:focus{border-color:#10B981!important;outline:none!important;
   const String htmlContent = "<div class='room-box'>Mã phòng hiện tại: <b>" + escapeHtml(roomId) +
     "</b><br>Tên phòng hiện tại: <b>" + escapeHtml(roomName) + "</b></div>";
   strlcpy(portalRoomHtml, htmlContent.c_str(), sizeof(portalRoomHtml));
-  custom_room.setValue(strpbrk(roomId, "&<>\"'{}") ? "" : roomId, 5);
+  custom_room.setValue(strcmp(sampleRoomCode, "default") == 0 ||
+                       strpbrk(roomId, "&<>\"'{}") ? "" : roomId, 5);
   custom_room_name.setValue(strpbrk(roomName, "&<>\"'{}") ? "" : roomName, 50);
   SupabaseSync::preparePortal();
   portalCloudSaved = true;
@@ -802,13 +957,38 @@ input:focus, select:focus{border-color:#10B981!important;outline:none!important;
   vTaskDelete(NULL);           
 }
 
+static void pollResetButton(bool otaRunning) {
+  constexpr uint32_t debounceMs = 40;
+  static bool lastPressed = true;
+  static bool armed = false;
+  static uint32_t changedAt = 0;
+
+  const bool pressed = digitalRead(RESET_BUTTON) == LOW;
+  const uint32_t now = millis();
+  if (pressed != lastPressed) {
+    lastPressed = pressed;
+    changedAt = now;
+  }
+  if (now - changedAt < debounceMs) return;
+
+  // Require a stable release before accepting another press, including at boot.
+  if (!pressed) {
+    armed = true;
+  } else if (armed) {
+    armed = false;
+    if (!otaRunning) ESP.restart();
+  }
+}
+
 // ====================== TASK ĐỌC CẢM BIẾN (CORE 1) ======================
 void TaskSensors(void *pvParameters) {
   unsigned long lastScdRead = 0; unsigned long lastCcsRead = 0; unsigned long lastPmsPacketTime = 0;
   unsigned long lastScdSuccess = 0; unsigned long lastEnvSuccess = 0;
   uint8_t scdReadFailureStreak = 0;
   while(1) {
-    if (isOtaRunning()) { vTaskDelay(pdMS_TO_TICKS(500)); continue; }
+    const bool otaRunning = isOtaRunning();
+    pollResetButton(otaRunning);
+    if (otaRunning) { vTaskDelay(pdMS_TO_TICKS(500)); continue; }
     bool hasNewData = false; unsigned long currentMillis = millis();
     if (!scdHardwareReady &&
         currentMillis - lastScdInitAttemptMs >= scdInitRetryIntervalMs) {
@@ -939,6 +1119,7 @@ void TaskSensors(void *pvParameters) {
       }
       if (!current_scd_status) { digitalWrite(ERROR_LED, HIGH); vTaskDelay(pdMS_TO_TICKS(50)); digitalWrite(ERROR_LED, LOW); }
     }
+    recordLiveSample();
     if (hasNewData && (xTaskTFTHandle != NULL)) { xTaskNotifyGive(xTaskTFTHandle); }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
@@ -988,8 +1169,8 @@ void TaskNetworkAndTFT(void *pvParameters) {
       char pmsAgeJson[16], scdAgeJson[16], ccsAgeJson[16];
       char safeRoomId[16];
       char safeRoomName[104];
-      copyJsonString(safeRoomId, sizeof(safeRoomId), roomId);
-      copyJsonString(safeRoomName, sizeof(safeRoomName), roomName);
+      SupabaseSync::copyJsonString(safeRoomId, sizeof(safeRoomId), roomId);
+      SupabaseSync::copyJsonString(safeRoomName, sizeof(safeRoomName), roomName);
       if (pmsOk) {
         snprintf(aqiJson, sizeof(aqiJson), "%d", localAqi);
         snprintf(pm1Json, sizeof(pm1Json), "%d", localPm1);
@@ -1036,6 +1217,8 @@ void TaskNetworkAndTFT(void *pvParameters) {
       }
       String json(response);
       json.remove(json.length() - 1);
+      json += ",\"buzzer\":{\"state\":\"" + String(buzzerStateName()) +
+              "\",\"threshold_ppm\":" + String(BUZZER_CO2_THRESHOLD_PPM) + "}";
       json += ",\"cloud\":" + SupabaseSync::statusJson() + "}";
       server.send(200, "application/json; charset=utf-8", json);
   });
@@ -1045,9 +1228,14 @@ void TaskNetworkAndTFT(void *pvParameters) {
       String staIp = staConnected ? WiFi.localIP().toString() : String("0.0.0.0");
       String rssiJson = staConnected ? String(WiFi.RSSI()) : String("null");
       IPAddress apIp = WiFi.softAPIP();
-      String json = "{\"device\":\"iaq-" + String(roomId) + "\",\"firmware\":\"" FIRMWARE_VERSION "\",\"sta\":{\"connected\":" + String(staConnected ? "true" : "false") + ",\"ip\":\"" + staIp + "\",\"rssi\":" + rssiJson + "},\"ap\":{\"ssid\":\"" + String(localApSsid) + "\",\"ip\":\"" + apIp.toString() + "\"},\"heap_free\":" + String(ESP.getFreeHeap()) + ",\"history\":{\"count\":" + String(historyHeader.count) + ",\"capacity\":" + String(historyCapacity) + "}}";
+      char safeId[2 * sizeof(roomId)], safeCode[2 * sizeof(sampleRoomCode)], safeName[2 * sizeof(sampleRoomName)];
+      SupabaseSync::copyJsonString(safeId, sizeof(safeId), roomId);
+      SupabaseSync::copyJsonString(safeCode, sizeof(safeCode), sampleRoomCode);
+      SupabaseSync::copyJsonString(safeName, sizeof(safeName), sampleRoomName);
+      String json = "{\"device\":\"iaq-" + String(safeId) + "\",\"firmware\":\"" FIRMWARE_VERSION "\",\"sta\":{\"connected\":" + String(staConnected ? "true" : "false") + ",\"ip\":\"" + staIp + "\",\"rssi\":" + rssiJson + "},\"ap\":{\"ssid\":\"" + String(localApSsid) + "\",\"ip\":\"" + apIp.toString() + "\"},\"heap_free\":" + String(ESP.getFreeHeap()) + ",\"history\":{\"count\":" + String(historyHeader.count) + ",\"capacity\":" + String(historyCapacity) + "}}";
       json.remove(json.length() - 1);
-      json += ",\"cloud\":" + SupabaseSync::statusJson(true) + "}";
+      json += ",\"room_code\":\"" + String(safeCode) + "\",\"room_name\":\"" + safeName +
+              "\",\"cloud\":" + SupabaseSync::statusJson(true) + "}";
       server.send(200, "application/json; charset=utf-8", json);
   });
 
@@ -1100,6 +1288,7 @@ void TaskNetworkAndTFT(void *pvParameters) {
   });
 
   server.on("/api/export.csv", HTTP_GET, exportHistoryCsv);
+  server.on("/api/live-history", HTTP_GET, sendLiveHistory);
 
   #ifndef IAQ_OTA_USERNAME
   #define IAQ_OTA_USERNAME ""
@@ -1203,8 +1392,6 @@ void TaskNetworkAndTFT(void *pvParameters) {
       xSemaphoreGive(xMutex);
     }
 
-    checkAlertsNonBlocking(local_aqi, local_pm25, local_co2, local_temp, localPortalRunning,
-                           pmsOk, (scdOk || co2Estimated), envOk);
     updateTFTValues(local_aqi, local_tvoc, local_co2, local_pm25, local_temp, local_hum, local_push, local_wifi, pmsOk, scdOk, envOk, ccsOk, co2Estimated, localPortalRunning, deltaSecUi, localMustRedraw);
     
     if ((millis() - lastHistorySave >= historyIntervalMs) &&
@@ -1220,9 +1407,12 @@ void TaskNetworkAndTFT(void *pvParameters) {
       const uint8_t flags = (pmsOk ? SupabaseSync::Pms : 0) | (scdOk ? SupabaseSync::Scd : 0) |
         (envOk ? SupabaseSync::Environment : 0) | (ccsOk ? SupabaseSync::Ccs : 0) |
         (co2Estimated ? SupabaseSync::EstimatedCo2 : 0);
-      SupabaseSync::enqueue({sampleTime, {local_aqi, local_pm1, (int32_t)round(local_pm25),
+      SupabaseSync::Measurement measurement{sampleTime, {local_aqi, local_pm1, (int32_t)round(local_pm25),
         (int32_t)round(local_pm10), (int32_t)round(local_temp * 10.0f),
-        (int32_t)round(local_hum * 10.0f), local_co2, local_eco2, local_tvoc, flags}});
+        (int32_t)round(local_hum * 10.0f), local_co2, local_eco2, local_tvoc, flags}, {}, {}};
+      strlcpy(measurement.roomCode, sampleRoomCode, sizeof(measurement.roomCode));
+      strlcpy(measurement.roomName, sampleRoomName, sizeof(measurement.roomName));
+      SupabaseSync::enqueue(measurement);
       if (xSemaphoreTake(xMutex, pdMS_TO_TICKS(15)) == pdTRUE) {
         shared.sh_isPushSuccess = saved;
         xSemaphoreGive(xMutex);
@@ -1238,7 +1428,9 @@ void TaskNetworkAndTFT(void *pvParameters) {
 // ====================== SETUP THIẾT BỊ ======================
 void appSetup() {
   Serial.begin(115200); Serial2.begin(9600, SERIAL_8N1, RXD2, TXD2); Serial2.setTimeout(100); Serial2.setRxBufferSize(256);
-  pinMode(ERROR_LED, OUTPUT); pinMode(CONFIG_BUTTON, INPUT_PULLUP); pinMode(BUZZER_PIN, OUTPUT); digitalWrite(BUZZER_PIN, LOW);
+  pinMode(ERROR_LED, OUTPUT); pinMode(CONFIG_BUTTON, INPUT_PULLUP);
+  pinMode(RESET_BUTTON, INPUT_PULLUP);
+  const bool buzzerReady = setupBuzzer();
 
   Wire.begin(I2C_SDA, I2C_SCL);
   Wire.setClock(100000);
@@ -1284,6 +1476,8 @@ void appSetup() {
   prefs.begin("iaq-config", false);
   String savedRoom = prefs.getString("room_id", "H102"); savedRoom.toCharArray(roomId, sizeof(roomId));
   String savedRoomName = prefs.getString("room_name", "Phòng học H102"); savedRoomName.toCharArray(roomName,sizeof(roomName));
+  if (prefs.isKey("room_id") && *roomId) strlcpy(sampleRoomCode, roomId, sizeof(sampleRoomCode));
+  strlcpy(sampleRoomName, roomName, sizeof(sampleRoomName));
   wm.addParameter(&custom_room_html);
   wm.addParameter(&custom_room);
   wm.addParameter(&custom_room_name);
@@ -1291,6 +1485,10 @@ void appSetup() {
 
   bootTime = millis(); xMutex = xSemaphoreCreateMutex();
 
+  if (!buzzerReady ||
+      xTaskCreatePinnedToCore(TaskBuzzer, "Buzzer", 3072, nullptr, 1, nullptr, 1) != pdPASS) {
+    Serial.println("[Buzzer] Could not initialize GPIO or start task");
+  }
   xTaskCreatePinnedToCore(TaskNetworkAndTFT, "TaskNetTFT", 12288, NULL, 1, &xTaskTFTHandle, 0);
   xTaskCreatePinnedToCore(TaskSensors, "TaskSensors", 4096, NULL, 2, NULL, 1);
 }

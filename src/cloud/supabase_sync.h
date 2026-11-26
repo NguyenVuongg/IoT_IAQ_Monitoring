@@ -22,7 +22,11 @@ struct Reading {
 struct Measurement {
   SampleTime time;
   Reading reading;
+  char roomCode[8];
+  char roomName[50];
 };
+
+void copyJsonString(char* output, size_t outputSize, const char* input);
 
 void begin(WiFiManager& manager, bool filesystemMounted);
 void preparePortal();
