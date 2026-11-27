@@ -1,8 +1,9 @@
-Import("env")
+# Injected by PlatformIO's SCons runtime; Pylance analyzes this file outside SCons.
+Import("env")  # pyright: ignore[reportUndefinedVariable]
 from pathlib import Path
 import gzip
 
-root = Path(env["PROJECT_DIR"])
+root = Path(env["PROJECT_DIR"])  # pyright: ignore[reportUndefinedVariable]
 source = root / "web" / "index.html"
 target = root / "src" / "network" / "web_assets.h"
 data = gzip.compress(source.read_bytes(), compresslevel=9, mtime=0)

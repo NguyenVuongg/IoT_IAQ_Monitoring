@@ -96,6 +96,7 @@ QueueHandle_t inbox = nullptr;
 std::atomic<bool> clockSynced{false}, otaActive{false}, portalActive{false}, storageFailed{false};
 std::atomic<uint32_t> pendingOnDisk{0}, dropped{0}, lastSuccess{0};
 std::atomic<const char*> lastError{nullptr};
+SemaphoreHandle_t tlsMutex = nullptr;
 
 uint32_t uptimeSeconds() {
   return static_cast<uint32_t>(esp_timer_get_time() / 1000000);
@@ -196,6 +197,10 @@ bool validPublicKey(const char* value) {
   if (mbedtls_base64_decode(decoded, sizeof(decoded) - 1, &decodedSize,
                            reinterpret_cast<const unsigned char*>(encoded), length) != 0) return false;
   return !memchr(decoded, '\0', decodedSize) && legacyAnonClaim(reinterpret_cast<const char*>(decoded));
+}
+
+bool readConfigured() {
+  return validUrl(settings.url) && validPublicKey(settings.publicKey) && token(settings.device, 1);
 }
 
 void readSettings(Settings& output) {
@@ -430,6 +435,123 @@ int postMeasurements(WiFiClientSecure& client, const String& payload) {
   return -1;
 }
 
+bool readChunkedBody(WiFiClientSecure& client, String& body) {
+  constexpr size_t maxBody = 32768;
+  if (!body.reserve(4096)) return false;
+  while (client.connected() || client.available()) {
+    String sizeLine = client.readStringUntil('\n');
+    sizeLine.trim();
+    const int extension = sizeLine.indexOf(';');
+    if (extension >= 0) sizeLine.remove(extension);
+    char* end = nullptr;
+    const unsigned long chunkSize = strtoul(sizeLine.c_str(), &end, 16);
+    if (!end || end == sizeLine.c_str() || *end || chunkSize > maxBody - body.length()) return false;
+    if (!chunkSize) {
+      while (client.connected() || client.available()) {
+        String trailer = client.readStringUntil('\n');
+        trailer.trim();
+        if (trailer.isEmpty()) break;
+      }
+      return true;
+    }
+    size_t received = 0;
+    const uint32_t started = millis();
+    while (received < chunkSize && millis() - started < 8000) {
+      while (client.available() && received < chunkSize) {
+        body += char(client.read());
+        ++received;
+      }
+      if (received < chunkSize) {
+        if (!client.connected()) return false;
+        vTaskDelay(pdMS_TO_TICKS(5));
+      }
+    }
+    if (received != chunkSize) return false;
+    if (client.read() != '\r' || client.read() != '\n') return false;
+  }
+  return false;
+}
+
+bool postJsonRpc(const char* function, const String& payload, String& response, int& statusCode) {
+  statusCode = 503;
+  if (!readConfigured() || !enoughHeap() || !tlsMutex ||
+      xSemaphoreTake(tlsMutex, pdMS_TO_TICKS(25)) != pdTRUE) return false;
+  if (WiFi.status() != WL_CONNECTED || otaActive.load() || portalActive.load()) {
+    xSemaphoreGive(tlsMutex);
+    return false;
+  }
+
+  bool ok = false;
+  WiFiClientSecure client;
+#if defined(IAQ_SUPABASE_DEBUG_INSECURE) && IAQ_SUPABASE_DEBUG_INSECURE
+  client.setInsecure();
+#else
+  if (*rootCa) client.setCACert(rootCa);
+  else client.useBuiltinCACertBundle();
+#endif
+  client.setHandshakeTimeout(4);
+  client.setTimeout(7000);
+
+  const char* authority = settings.url + 8;
+  char host[sizeof(settings.url)];
+  strlcpy(host, authority, sizeof(host));
+  char* portText = strchr(host, ':');
+  const uint16_t port = portText ? atoi(portText + 1) : 443;
+  if (portText) *portText = '\0';
+
+  if (client.connect(host, port, 3500)) {
+    const bool legacyKey = strchr(settings.publicKey, '.') != nullptr;
+    char headers[1152];
+    const int length = snprintf(headers, sizeof(headers),
+      "POST /rest/v1/rpc/%s HTTP/1.1\r\nHost: %s\r\n"
+      "Content-Type: application/json\r\nAccept: application/json\r\n"
+      "Content-Length: %u\r\nConnection: close\r\n"
+      "apikey: %s\r\n%s%s%s\r\n", function, authority,
+      static_cast<unsigned>(payload.length()), settings.publicKey,
+      legacyKey ? "Authorization: Bearer " : "", legacyKey ? settings.publicKey : "",
+      legacyKey ? "\r\n" : "");
+    if (length > 0 && size_t(length) < sizeof(headers) &&
+        client.write(reinterpret_cast<const uint8_t*>(headers), length) == size_t(length) &&
+        client.write(reinterpret_cast<const uint8_t*>(payload.c_str()), payload.length()) == payload.length()) {
+      String status = client.readStringUntil('\n');
+      status.trim();
+      const int firstSpace = status.indexOf(' ');
+      if (status.startsWith("HTTP/1.") && firstSpace >= 0 && status.length() >= firstSpace + 4) {
+        statusCode = status.substring(firstSpace + 1, firstSpace + 4).toInt();
+        bool chunked = false;
+        int contentLength = -1;
+        while (client.connected() || client.available()) {
+          String header = client.readStringUntil('\n');
+          header.trim();
+          if (header.isEmpty()) break;
+          String lower = header;
+          lower.toLowerCase();
+          if (lower.startsWith("content-length:")) contentLength = lower.substring(15).toInt();
+          else if (lower.startsWith("transfer-encoding:") && lower.indexOf("chunked") >= 0) chunked = true;
+        }
+        if (contentLength >= 0 && size_t(contentLength) <= 32768 && response.reserve(contentLength + 1)) {
+          const uint32_t started = millis();
+          while (response.length() < size_t(contentLength) && millis() - started < 8000) {
+            while (client.available() && response.length() < size_t(contentLength)) response += char(client.read());
+            if (response.length() < size_t(contentLength)) {
+              if (!client.connected()) break;
+              vTaskDelay(pdMS_TO_TICKS(5));
+            }
+          }
+          ok = response.length() == size_t(contentLength);
+        } else if (chunked) {
+          ok = readChunkedBody(client, response);
+        } else {
+          ok = false;
+        }
+      }
+    }
+  }
+  client.stop();
+  xSemaphoreGive(tlsMutex);
+  return ok && statusCode >= 200 && statusCode < 300;
+}
+
 bool transmit(int slot, unsigned count) {
   String body;
   if (!enoughHeap()) {
@@ -442,6 +564,10 @@ bool transmit(int slot, unsigned count) {
     return false;
   }
   if (otaActive.load() || portalActive.load()) return false;
+  if (!tlsMutex || xSemaphoreTake(tlsMutex, pdMS_TO_TICKS(25)) != pdTRUE) {
+    lastError.store("tls_busy");
+    return false;
+  }
 
   WiFiClientSecure client;
 #if defined(IAQ_SUPABASE_DEBUG_INSECURE) && IAQ_SUPABASE_DEBUG_INSECURE
@@ -453,6 +579,7 @@ bool transmit(int slot, unsigned count) {
   client.setHandshakeTimeout(4);
   const int result = postMeasurements(client, body);
   client.stop();
+  xSemaphoreGive(tlsMutex);
   if (result >= 200 && result < 300) return true;
   lastError.store(result == 401 || result == 403 ? "credentials_rejected" :
                   result == 404 ? "rpc_not_found" :
@@ -586,6 +713,8 @@ void begin(WiFiManager& manager, bool filesystemMounted) {
     inbox = xQueueCreate(4, sizeof(Measurement));
     if (!inbox) lastError.store("low_heap");
   }
+  tlsMutex = xSemaphoreCreateMutex();
+  if (!tlsMutex) lastError.store("low_heap");
   manager.setDebugOutput(false);
   manager.addParameter(&urlParam);
   manager.addParameter(&keyParam);
@@ -651,6 +780,104 @@ void enqueue(const Measurement& measurement) {
     lastError.store("queue_busy");
   }
 }
+
+bool fetchTrendData(const char* metric, const char* roomId, uint32_t fromEpoch,
+                    uint32_t toEpoch, const char* bucket, String& response, int& statusCode) {
+  statusCode = 400;
+  const char* metrics[] = {"co2_ppm", "pm1_0", "pm2_5", "pm10", "tvoc_ppb",
+                           "temperature_c", "humidity_pct", "aqi"};
+  const char* buckets[] = {"5min", "15min", "hour", "day"};
+  const bool validMetric = metric && std::any_of(std::begin(metrics), std::end(metrics),
+      [metric](const char* value) { return strcmp(metric, value) == 0; });
+  const bool validBucket = bucket && std::any_of(std::begin(buckets), std::end(buckets),
+      [bucket](const char* value) { return strcmp(bucket, value) == 0; });
+  if (!validMetric || !validBucket || !fromEpoch || toEpoch <= fromEpoch ||
+      uint64_t(toEpoch) - fromEpoch > 7ULL * 24 * 60 * 60) return false;
+  if (!readConfigured()) {
+    statusCode = 503;
+    return false;
+  }
+  if (WiFi.status() != WL_CONNECTED || otaActive.load() || portalActive.load()) {
+    statusCode = 503;
+    return false;
+  }
+
+  bool validRoom = !roomId || !*roomId;
+  if (roomId && *roomId) {
+    validRoom = strlen(roomId) <= 18 && std::all_of(roomId, roomId + strlen(roomId),
+        [](char c) { return c >= '0' && c <= '9'; }) && strtoull(roomId, nullptr, 10) > 0;
+  }
+  if (!validRoom) return false;
+
+  const auto isoTime = [](uint32_t epoch, char (&output)[21]) {
+    const time_t value = static_cast<time_t>(epoch);
+    struct tm utc{};
+    if (!gmtime_r(&value, &utc)) return false;
+    return strftime(output, sizeof(output), "%Y-%m-%dT%H:%M:%SZ", &utc) == 20;
+  };
+  char from[21], to[21];
+  if (!isoTime(fromEpoch, from) || !isoTime(toEpoch, to)) return false;
+
+  String roomPayload;
+  if (!roomPayload.reserve(96)) {
+    statusCode = 503;
+    return false;
+  }
+  roomPayload = String("{\"device_code\":\"") + settings.device + "\"}";
+  String rooms;
+  if (!postJsonRpc("list_rooms", roomPayload, rooms, statusCode)) {
+    response = rooms;
+    return false;
+  }
+  if (!rooms.startsWith("[")) {
+    statusCode = 502;
+    return false;
+  }
+
+  String query;
+  if (!query.reserve(320)) {
+    statusCode = 503;
+    return false;
+  }
+  query = String("{\"device_code\":\"") + settings.device + "\",\"room_id\":";
+  query += (roomId && *roomId) ? roomId : "null";
+  query += String(",\"metric\":\"") + metric + "\",\"from\":\"" + from +
+           "\",\"to\":\"" + to + "\"}";
+
+  String summary;
+  if (!postJsonRpc("stats_summary", query, summary, statusCode)) {
+    response = summary;
+    return false;
+  }
+  if (!summary.startsWith("{")) {
+    statusCode = 502;
+    return false;
+  }
+
+  String seriesQuery = query;
+  seriesQuery.remove(seriesQuery.length() - 1);
+  seriesQuery += String(",\"bucket\":\"") + bucket + "\"}";
+  String series;
+  if (!postJsonRpc("stats_series", seriesQuery, series, statusCode)) {
+    response = series;
+    return false;
+  }
+  if (!series.startsWith("[")) {
+    statusCode = 502;
+    return false;
+  }
+
+  if (!response.reserve(rooms.length() + summary.length() + series.length() + 40)) {
+    statusCode = 503;
+    return false;
+  }
+  response = String("{\"rooms\":") + rooms + ",\"series\":" + series +
+             ",\"summary\":" + summary + "}";
+  statusCode = 200;
+  return true;
+}
+
+bool trendsConfigured() { return readConfigured(); }
 
 String statusJson(bool includePublicConfig) {
   const uint32_t success = lastSuccess.load();

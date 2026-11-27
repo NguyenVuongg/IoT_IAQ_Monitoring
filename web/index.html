@@ -76,6 +76,30 @@ html.dark .overview-aqi[data-level="moderate"] { --aqi-ink:#ffc56b }
 html.dark .overview-aqi[data-level="sensitive"] { --aqi-ink:#ffb58a }
 html.dark .overview-aqi[data-level="very-unhealthy"] { --aqi-ink:#d8aeec }
 html.dark .overview-aqi[data-level="hazardous"] { --aqi-ink:#f5a8bd }
+.metric {
+  --metric-accent:var(--line);
+  --metric-ink:var(--ink);
+  position:relative;
+}
+.metric::before {
+  content:"";
+  position:absolute;
+  inset:0 auto 0 0;
+  width:4px;
+  border-radius:18px 0 0 18px;
+  background:var(--metric-accent);
+}
+.metric-value { color:var(--metric-ink); transition:color .2s ease }
+.metric[data-level="good"] { --metric-accent:#30a787; --metric-ink:var(--good) }
+.metric[data-level="moderate"] { --metric-accent:#e7ac43; --metric-ink:#9a5709 }
+.metric[data-level="sensitive"] { --metric-accent:#dc9b53; --metric-ink:#a04419 }
+.metric[data-level="unhealthy"] { --metric-accent:#dd655e; --metric-ink:var(--bad) }
+.metric[data-level="very-unhealthy"] { --metric-accent:#a176b3; --metric-ink:#754791 }
+.metric[data-level="hazardous"] { --metric-accent:#885369; --metric-ink:#783348 }
+html.dark .metric[data-level="moderate"] { --metric-ink:#ffc56b }
+html.dark .metric[data-level="sensitive"] { --metric-ink:#ffb58a }
+html.dark .metric[data-level="very-unhealthy"] { --metric-ink:#d8aeec }
+html.dark .metric[data-level="hazardous"] { --metric-ink:#f5a8bd }
 .aqi-label { margin:0; font-size:18px; font-weight:800 }
 .aqi-caption,.aqi-standard,.aqi-scale-labels { color:var(--muted); font-size:14px }
 .aqi-reading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:3px 0 2px }
@@ -201,7 +225,7 @@ html.dark{color-scheme:dark;--bg:#101820;--card:#192630;--soft:#243642;--ink:#e8
       </div>
     </section>
     <div class="live-footer">
-      <span>Giờ Việt Nam (UTC+7)</span><span id="liveBuzzer">Còi CO₂ · Chưa có trạng thái</span>
+      <span>Giờ Việt Nam (UTC+7)</span>
       <span class="screen-message" id="liveMessage" role="status">Đang tải dữ liệu từ ESP32…</span>
     </div>
   </article>
@@ -285,6 +309,27 @@ function renderAqi(value) {
   $('aqi').textContent = fmt(value);
   $('quality').textContent = band ? band[2] : 'Chưa đủ dữ liệu';
   $('aqiCard').dataset.level = band ? band[1] : '';
+}
+function metricLevel(key,value,aqi) {
+  if(!Number.isFinite(value)) return '';
+  const byBands=(bands)=>bands.find(([max])=>value<=max)?.[1]||'hazardous';
+  if(key==='pm25'&&Number.isFinite(aqi)) return aqiBands.find(([max])=>aqi<=max)?.[1]||'hazardous';
+  if(key==='co2') return byBands([[800,'good'],[1000,'moderate'],[1500,'sensitive'],[2000,'unhealthy'],[3000,'very-unhealthy']]);
+  if(key==='pm1') return byBands([[10,'good'],[25,'moderate'],[50,'sensitive'],[100,'unhealthy'],[200,'very-unhealthy']]);
+  if(key==='pm25') return byBands([[9,'good'],[35,'moderate'],[55,'sensitive'],[125,'unhealthy'],[225,'very-unhealthy']]);
+  if(key==='pm10') return byBands([[20,'good'],[45,'moderate'],[100,'sensitive'],[150,'unhealthy'],[250,'very-unhealthy']]);
+  if(key==='tvoc') return byBands([[65,'good'],[220,'moderate'],[660,'sensitive'],[2200,'unhealthy'],[5500,'very-unhealthy']]);
+  if(key==='temperature') return value>=20&&value<=26?'good':value>=18&&value<=30?'moderate':value>=15&&value<=35?'sensitive':value>=10&&value<=40?'unhealthy':'very-unhealthy';
+  if(key==='humidity') return value>=40&&value<=60?'good':value>=30&&value<=70?'moderate':value>=20&&value<=80?'sensitive':value>=10&&value<=90?'unhealthy':'very-unhealthy';
+  return '';
+}
+function updateMetricColors(data) {
+  for(const [key,id] of [['co2','co2'],['pm1','pm1'],['pm25','pm2_5'],['pm10','pm10'],['tvoc','tvoc'],['temperature','temperature'],['humidity','humidity']]) {
+    const level=metricLevel(key,data[key],data.aqi);
+    const card=$(id).closest('.metric');
+    if(level) card.dataset.level=level;
+    else delete card.dataset.level;
+  }
 }
 function setupLiveTabs() {
   const list=$('liveTabs');
@@ -464,7 +509,7 @@ function updateLiveBuzzer(buzzer, co2Source) {
 }
 function demoStatus(){return params.get('demo')==='null'?{room_name:'Phòng học IAQ-EDU Demo',aqi:null,co2:null,pm1:null,pm2_5:null,pm10:null,tvoc:null,temperature:null,humidity:null,sensors:{},age_ms:{},buzzer:{state:'waiting_sensor',threshold_ppm:3000},cloud:{enabled:true,pending:0,dropped:0,last_success_age_s:5}}:{room_name:'Phòng học IAQ-EDU Demo',aqi:93,co2:params.get('demo')==='alarm'?3400:2187,pm1:20,pm2_5:32,pm10:44,tvoc:38,temperature:27.1,humidity:77.6,co2_source:'sensor',buzzer:{state:params.get('demo')==='alarm'?'alarm':'idle',threshold_ppm:3000},uptime_s:172800,sensors:{pms:true,scd:true,ccs:true},age_ms:{pms:1500,scd:2300,ccs:5100},cloud:{enabled:true,pending:2,dropped:0,last_success_age_s:35,last_error:''}}}
 function demoInfo(){return {device:'IAQ-EDU-01',firmware:'2.0.2-demo',sta:{connected:true,ip:'192.168.1.24',ssid:'Phong hoc Wi-Fi',rssi:-57},ap:{ip:'192.168.4.1'},history:{count:96},cloud:{enabled:true,url:'https://demo.supabase.co',anon_key:'demo-public-key',device_code:'IAQ-EDU-01'}}}
-function render(d,info){statusData=d;infoData=info||{};$('roomName').textContent=d.room_name||'IAQ-EDU-01';renderAqi(d.aqi);for(const [id,key,digits] of [['co2','co2',0],['pm1','pm1',0],['pm25','pm2_5',0],['pm10','pm10',0],['tvoc','tvoc',0],['temperature','temperature',1],['humidity','humidity',1]])$(id).textContent=fmt(d[key],digits);$('co2Source').textContent=d.co2_source==='estimated'?'Ước tính':'SCD41';$('clock').textContent=new Date().toLocaleTimeString('vi-VN');$('freshness').textContent='Dữ liệu vừa cập nhật';
+function render(d,info){statusData=d;infoData=info||{};$('roomName').textContent=d.room_name||'IAQ-EDU-01';renderAqi(d.aqi);for(const [id,key,digits] of [['co2','co2',0],['pm1','pm1',0],['pm25','pm2_5',0],['pm10','pm10',0],['tvoc','tvoc',0],['temperature','temperature',1],['humidity','humidity',1]])$(id).textContent=fmt(d[key],digits);updateMetricColors(d);$('co2Source').textContent=d.co2_source==='estimated'?'Ước tính':'SCD41';$('clock').textContent=new Date().toLocaleTimeString('vi-VN');$('freshness').textContent='Dữ liệu vừa cập nhật';
 const sta=info.sta||{},cloud=d.cloud||{};state('deviceState','Thiết bị','online','Đang hoạt động');state('wifiState','Wi-Fi',sta.connected?'online':'offline',sta.connected?'Đã kết nối':'Ngoại tuyến');if(!cloud.enabled||!navigator.onLine){supabase='offline'}else if(cloud.last_success_age_s!=null&&cloud.last_success_age_s<=300){supabase='online'}else if(cloud.last_error){supabase='offline'}state('cloudState','Supabase',supabase==='online'?'online':supabase==='offline'?'offline':'unknown',supabase==='online'?'Đã đồng bộ':supabase==='offline'?'Ngoại tuyến':'Đang kiểm tra');liveConnected=true;updateLiveBuzzer(d.buzzer,d.co2_source);$('deviceInfo').textContent=(info.device||'--')+' · '+(info.firmware||'--');$('wifiInfo').textContent=sta.connected?(sta.ssid||'Đã kết nối'):'Ngoại tuyến';$('ipInfo').textContent=sta.connected?sta.ip:(info.ap?.ip||'--');$('uptime').textContent=Number.isFinite(d.uptime_s)?fmt(d.uptime_s/3600,1)+' giờ':'--';$('localCount').textContent=info.history?.count==null?'--':fmt(info.history.count)+' mẫu';$('cloudInfo').textContent=supabase==='online'?'Đã đồng bộ':supabase==='offline'?'Ngoại tuyến':'Đang kiểm tra';for(const [key,id] of [['pms','pmsState'],['scd','scdState'],['ccs','ccsState']])$(id).textContent=d.sensors?.[key]?'Hoạt động':'Mất dữ liệu';$('screenMessage').style.display='none';$('liveMessage').style.display='none';const issues=[];if(d.sensors?.scd&&typeof d.co2==='number'&&d.co2>1500)issues.push('CO₂ cao: '+fmt(d.co2)+' ppm');if(d.sensors?.pms&&typeof d.pm2_5==='number'&&d.pm2_5>65)issues.push('PM2.5 cao: '+fmt(d.pm2_5)+' µg/m³');if(d.sensors?.pms&&typeof d.aqi==='number'&&d.aqi>150)issues.push('AQI cao: '+fmt(d.aqi));if(issues.length)alert('Cảnh báo',issues.join(' · '));else if(!d.sensors?.pms&&!d.sensors?.scd&&!d.sensors?.ccs)alert('Đang chờ cảm biến','Chưa nhận được dữ liệu cảm biến.',true);else clearAlert();}
 let refreshing = false;
 async function refresh() {
@@ -529,18 +574,20 @@ const statsHour=new Intl.DateTimeFormat('vi-VN',{timeZone:'Asia/Ho_Chi_Minh',hou
 const threshold=key=>({co2_ppm:1500,pm2_5:65,aqi:150})[key];
 const bucketStart=(t,step)=>Math.floor((t+vnOffset)/step)*step-vnOffset;
 
-async function statsFetch(url,signal,init={}) {
+async function statsFetch(url,signal,init={},timeoutMs=6000) {
   const controller=new AbortController();
   const cancel=()=>controller.abort();
   signal.addEventListener('abort',cancel,{once:true});
   if(signal.aborted) cancel();
-  const timeout=setTimeout(cancel,6000);
+  const timeout=setTimeout(cancel,timeoutMs);
   try {
     const response=await fetch(url,{...init,signal:controller.signal,cache:'no-store',redirect:'error'});
     const data=await response.json();
     if(!response.ok) {
       if(data?.code==='42501') throw Error('private');
       if(data?.code==='22023' && data.message==='Invalid bucket') throw Error('bucket');
+      if(data?.error==='upstream_offline') throw Error('cloud-offline');
+      if(data?.error==='not_configured') throw Error('cloud-config');
       throw Error('network');
     }
     return data;
@@ -584,28 +631,6 @@ function summarize(samples,from,to,step,limit) {
   };
 }
 
-async function localStats(metric,from,to,step,signal) {
-  const rows=await statsFetch('/api/history?limit=240',signal);
-  const device=await statsFetch('/api/status',signal), now=Date.now();
-  if(!Array.isArray(rows)||!Number.isFinite(device.uptime_s)) throw Error('network');
-  const mapping=realtimeMetrics.find(entry=>entry[0]===metric);
-  const field=mapping[3]==='pm25'?'pm2_5':mapping[3];
-  const sensor=({co2:'scd',temperature:'scd',humidity:'scd',tvoc:'ccs'})[field]||'pms';
-  const samples=[];
-  let previous=device.uptime_s+1;
-  // The local endpoint reports uptime only. Stop at the first reset boundary.
-  for(let i=rows.length-1;i>=0;i--) {
-    const row=rows[i];
-    if(!Number.isFinite(row.uptime)||row.uptime>=previous) break;
-    previous=row.uptime;
-    const t=now-(device.uptime_s-row.uptime)*1000, v=row[field];
-    if(t<from) break;
-    if(row.sensors?.[sensor]&&Number.isFinite(v)&&
-       (metric!=='co2_ppm'||row.co2_source==='sensor')) samples.push({t:Math.min(t,to-1),v});
-  }
-  return summarize(samples,from,to,step,threshold(metric));
-}
-
 function demoStats(metric,from,to,step) {
   const [base,variance]=({
     co2_ppm:[1300,540],pm1_0:[14,8],pm2_5:[45,26],pm10:[52,23],tvoc_ppb:[105,35],
@@ -632,7 +657,7 @@ async function loadStats() {
   const [duration, requestedStep, bucket]=statsPeriods[$('period').value];
   const to=Date.now(), from=to-duration;
   let step=requestedStep;
-  let result, message='', local=false;
+  let result, message='';
   updateStats(null,'Đang tải thống kê…',metric,from,to,step);
   try {
     if(demo) {
@@ -643,58 +668,48 @@ async function loadStats() {
       result=params.get('demo')==='history-empty'?{series:[],summary:{n:0}}:demoStats(metric,from,to,step);
       message='Dữ liệu demo';
     } else {
-      const info=infoData?.cloud?infoData:await statsFetch('/api/info',signal);
-      const cloud=info.cloud, key=cloud?.publishable_key||cloud?.anon_key;
-      if(!navigator.onLine||!cloud?.url||!key||!cloud.device_code) throw Error('network');
-      const headers={'Content-Type':'application/json',apikey:key};
-      if(!key.startsWith('sb_publishable_')) headers.Authorization='Bearer '+key;
-      const rpc=(name,args)=>statsFetch(cloud.url+'/rest/v1/rpc/'+name,signal,{
-        method:'POST',headers,body:JSON.stringify({device_code:cloud.device_code,...args})
+      const params=new URLSearchParams({
+        metric,from:String(Math.floor(from/1000)),to:String(Math.floor(to/1000)),bucket
       });
-      const rooms=await rpc('list_rooms',{});
+      if($('statsRoom').value) params.set('room_id',$('statsRoom').value);
+      let payload;
+      try {
+        payload=await statsFetch('/api/trends?'+params,signal,{},25000);
+      } catch(error) {
+        if(signal.aborted || error.message!=='bucket' || requestedStep>=hour) throw error;
+        step=hour;
+        message='Supabase chỉ hỗ trợ gộp dữ liệu theo giờ cho khoảng này.';
+        params.set('bucket','hour');
+        payload=await statsFetch('/api/trends?'+params,signal,{},25000);
+      }
       if(signal.aborted) return;
-      setRooms(rooms);
-      const args={room_id:$('statsRoom').value||null,metric,from:new Date(from).toISOString(),to:new Date(to).toISOString()};
-      const [series,summary]=await Promise.all([
-        rpc('stats_series',{...args,bucket}).catch(error=>{
-          if(signal.aborted || error.message!=='bucket' || requestedStep>=hour) throw error;
-          step=hour;
-          message='Cloud đang gộp theo giờ. Cần cập nhật migration để xem chi tiết hơn.';
-          return rpc('stats_series',{...args,bucket:'hour'});
-        }),
-        rpc('stats_summary',args)
-      ]);
-      result={series,summary};
+      setRooms(payload.rooms||[]);
+      result={series:payload.series||[],summary:payload.summary||{n:0}};
     }
   } catch(error) {
     if(signal.aborted) return;
     if(error.message==='private') {
       setRooms([]);
       message='Thống kê không công khai.';
+    } else if(error.message==='cloud-config') {
+      message='ESP32 chưa được cấu hình URL, khóa công khai hoặc mã thiết bị Supabase.';
+    } else if(error.message==='cloud-offline') {
+      message='ESP32 chưa có Internet để tải dữ liệu từ Supabase.';
     } else {
-      try {
-        if(demo) throw Error('demo');
-        local=true;
-        step=requestedStep;
-        result=await localStats(metric,from,to,step,signal);
-        message='Đang xem dữ liệu ngắn hạn từ thiết bị';
-        if($('statsRoom').value) message+=' · Lịch sử thiết bị không phân theo phòng';
-      } catch {
-        message='Lỗi mạng. Không tải được thống kê hoặc lịch sử thiết bị.';
-      }
+      message='Không tải được dữ liệu Supabase. Kiểm tra kết nối Internet và trạng thái RPC thống kê.';
     }
   }
-  if(!signal.aborted) updateStats(result,message,metric,from,to,step,local);
+  if(!signal.aborted) updateStats(result,message,metric,from,to,step);
 }
 
-function updateStats(result,message,metric,from,to,step,local=false) {
+function updateStats(result,message,metric,from,to,step) {
   const s=result?.summary||{}, unit=metrics[metric][1];
   const value=v=>Number.isFinite(v)?fmt(v,1)+(unit?' '+unit:''):'--';
   $('statsAvg').textContent=value(s.avg);
   $('statsMax').textContent=value(s.max);
   $('statsMin').textContent=value(s.min);
-  setExtremeTime('statsMaxAt',s.max_at,local);
-  setExtremeTime('statsMinAt',s.min_at,local);
+  setExtremeTime('statsMaxAt',s.max_at,false);
+  setExtremeTime('statsMinAt',s.min_at,false);
   $('statsCoverage').textContent=Number.isFinite(s.coverage_pct)?fmt(s.coverage_pct,1)+'%':'--';
   $('statsCount').textContent=s.n==null?'':fmt(s.n)+' mẫu';
   const change=s.avg-s.prev_avg;
@@ -705,7 +720,7 @@ function updateStats(result,message,metric,from,to,step,local=false) {
   if(s.above_pct!=null) notes.push('Vượt ngưỡng '+value(threshold(metric))+': '+fmt(s.above_pct,1)+'% thời gian có mẫu');
   if(result) {
     if(metric==='co2_ppm') notes.push('Đã loại CO₂ ước tính');
-    notes.push(local?'Giờ ước tính từ thời gian chạy thiết bị':fmt(s.without_recorded_at??0)+' mẫu chưa có giờ đo');
+    notes.push(fmt(s.without_recorded_at??0)+' mẫu chưa có giờ đo');
   }
   $('statsQuality').textContent=notes.join(' · ');
   statsView=result?.series.length?{result,metric,from,to,step}:null;
@@ -755,11 +770,19 @@ function drawStats() {
     line(left,yy,right,yy,'grid');
     add('text',{x:left-5,y:yy+4,'text-anchor':'end'},fmt(v,max-min<10?1:0));
   }
-  const axis=step<day?statsHour:statsDay;
-  for(let i=0;i<=3;i++) {
-    const t=from+(to-from)*i/3;
-    add('text',{x:x(t),y:height-7,'text-anchor':['start','middle','middle','end'][i]},axis.format(t));
-  }
+  const duration=to-from;
+  const tickStep=duration<=hour?10*minute:duration<=6*hour?hour:duration<=day?6*hour:day;
+  const axis=duration>day?statsDay:statsHour;
+  const firstTick=Math.ceil((from+vnOffset)/tickStep)*tickStep-vnOffset;
+  const ticks=[];
+  for(let t=firstTick;t<to;t+=tickStep) ticks.push(t);
+  const maxLabels=Math.max(3,Math.floor((right-left)/(duration>day?54:62)));
+  const stride=Math.max(1,Math.ceil(ticks.length/maxLabels));
+  ticks.forEach((t,index)=>{
+    if(index%stride!==0 && index!==ticks.length-1) return;
+    const edge=index===0, last=index===ticks.length-1;
+    add('text',{x:x(t),y:height-7,'text-anchor':edge?'start':last?'end':'middle'},axis.format(t));
+  });
   const segments=[];
   let segment=[], gap=false;
   for(let t=bucketStart(from,step);t<to;t+=step) {

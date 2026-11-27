@@ -1239,6 +1239,48 @@ void TaskNetworkAndTFT(void *pvParameters) {
       server.send(200, "application/json; charset=utf-8", json);
   });
 
+  server.on("/api/trends", HTTP_GET, [&]() {
+      const String metric = server.arg("metric");
+      const String roomIdArg = server.arg("room_id");
+      const String bucket = server.arg("bucket");
+      const String fromArg = server.arg("from");
+      const String toArg = server.arg("to");
+      const auto parseEpoch = [](const String& text, uint32_t& value) {
+        if (text.isEmpty() || text.length() > 10) return false;
+        uint64_t parsed = 0;
+        for (size_t i = 0; i < text.length(); ++i) {
+          const char c = text[i];
+          if (c < '0' || c > '9') return false;
+          parsed = parsed * 10 + (c - '0');
+          if (parsed > UINT32_MAX) return false;
+        }
+        value = static_cast<uint32_t>(parsed);
+        return value != 0;
+      };
+      uint32_t fromEpoch = 0, toEpoch = 0;
+      if (!parseEpoch(fromArg, fromEpoch) || !parseEpoch(toArg, toEpoch)) {
+        server.send(400, "application/json", "{\"error\":\"invalid_range\"}");
+        return;
+      }
+      String response;
+      int upstreamStatus = 503;
+      if (SupabaseSync::fetchTrendData(metric.c_str(), roomIdArg.c_str(), fromEpoch,
+                                      toEpoch, bucket.c_str(), response, upstreamStatus)) {
+        server.send(200, "application/json; charset=utf-8", response);
+        return;
+      }
+      if (!response.isEmpty() && upstreamStatus >= 400 && upstreamStatus <= 599) {
+        server.send(upstreamStatus, "application/json; charset=utf-8", response);
+      } else if (upstreamStatus == 503 && !SupabaseSync::trendsConfigured()) {
+        server.send(503, "application/json", "{\"error\":\"not_configured\"}");
+      } else if (upstreamStatus == 503) {
+        server.send(503, "application/json", "{\"error\":\"upstream_offline\"}");
+      } else {
+        server.send(upstreamStatus >= 400 ? upstreamStatus : 502, "application/json",
+                    "{\"error\":\"trend_query_failed\"}");
+      }
+  });
+
   server.on("/api/history", HTTP_GET, [&]() {
       if (!historyStorageReady) {
         server.send(503, "application/json", "{\"error\":\"storage_unavailable\"}");

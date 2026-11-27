@@ -35,6 +35,9 @@ void setOtaActive(bool active);
 void setPortalActive(bool active);
 void enqueue(const Measurement& measurement);
 String statusJson(bool includePublicConfig = false);
+bool fetchTrendData(const char* metric, const char* roomId, uint32_t fromEpoch,
+                    uint32_t toEpoch, const char* bucket, String& response, int& statusCode);
+bool trendsConfigured();
 
 SampleTime captureTime(uint32_t uptime);
 uint32_t resolveTime(const SampleTime& sample, const char*& source);
